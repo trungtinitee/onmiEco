@@ -725,26 +725,26 @@ const EngineeringWidget = memo(function EngineeringWidget({
       aria-modal="true"
       aria-labelledby="engineering-widget-title"
       onClick={onClose}
-      className="no-print print:hidden fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/60 backdrop-blur-sm"
+      className="no-print print:hidden fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-3 bg-black/60 backdrop-blur-sm"
     >
       <div
         onClick={handleStopPropagation}
-        className="w-full sm:max-w-lg max-h-[85dvh] flex flex-col bg-slate-900 border border-slate-700 rounded-t-2xl sm:rounded-xl text-slate-100 shadow-2xl overflow-hidden"
+        className="w-full sm:max-w-md max-h-[95dvh] flex flex-col bg-slate-900 border border-slate-700 rounded-t-2xl sm:rounded-xl text-slate-100 shadow-2xl overflow-hidden"
       >
         {/* Modal Header */}
-        <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3 border-b border-slate-800 shrink-0">
+        <div className="flex items-center justify-between gap-2.5 px-4 py-2.5 border-b border-slate-800 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 shrink-0">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 shrink-0">
               <Calculator className="h-4 w-4" />
             </span>
             <div className="min-w-0">
               <h2
                 id="engineering-widget-title"
-                className="text-base font-bold text-slate-100 truncate"
+                className="text-sm sm:text-base font-bold text-slate-100 leading-tight truncate"
               >
                 Tiện ích Kỹ sư omniEco
               </h2>
-              <p className="text-xs text-slate-400 truncate">
+              <p className="hidden sm:block text-[11px] text-slate-400 leading-tight truncate mt-0.5">
                 Máy tính Kỹ thuật &amp; Chuyển đổi Đơn vị Môi trường / MEP
               </p>
             </div>
@@ -755,14 +755,14 @@ const EngineeringWidget = memo(function EngineeringWidget({
             onClick={onClose}
             aria-label="Đóng tiện ích kỹ sư"
             title="Đóng (Esc)"
-            className="flex items-center justify-center min-h-[40px] min-w-[40px] rounded-lg border border-slate-700 bg-slate-800 text-slate-400 hover:bg-slate-700 hover:text-white transition-colors shrink-0 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+            className="flex items-center justify-center h-8 w-8 sm:h-9 sm:w-9 rounded-lg border border-slate-700 bg-slate-800 text-slate-400 hover:bg-slate-700 hover:text-white transition-colors shrink-0 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* 2 Tabs Switcher */}
-        <div className="px-4 sm:px-5 pt-3 pb-2 border-b border-slate-800/80 shrink-0">
+        <div className="px-4 py-2 border-b border-slate-800/80 shrink-0">
           <div
             role="tablist"
             aria-label="Chức năng tiện ích kỹ sư"
@@ -773,13 +773,13 @@ const EngineeringWidget = memo(function EngineeringWidget({
               role="tab"
               aria-selected={activeTab === 'calc'}
               onClick={handleSelectCalcTab}
-              className={`flex items-center justify-center gap-2 min-h-[40px] px-3 py-2 rounded-md text-xs sm:text-sm font-semibold transition-colors cursor-pointer select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
+              className={`flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs sm:text-sm font-semibold transition-colors cursor-pointer select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
                 activeTab === 'calc'
                   ? 'bg-emerald-600 text-white shadow-sm'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-700/60'
               }`}
             >
-              <Calculator className="h-4 w-4 shrink-0 pointer-events-none" />
+              <Calculator className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0 pointer-events-none" />
               <span className="pointer-events-none">Máy tính Kỹ thuật</span>
             </button>
 
@@ -788,32 +788,53 @@ const EngineeringWidget = memo(function EngineeringWidget({
               role="tab"
               aria-selected={activeTab === 'converter'}
               onClick={handleSelectConverterTab}
-              className={`flex items-center justify-center gap-2 min-h-[40px] px-3 py-2 rounded-md text-xs sm:text-sm font-semibold transition-colors cursor-pointer select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
+              className={`flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs sm:text-sm font-semibold transition-colors cursor-pointer select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
                 activeTab === 'converter'
                   ? 'bg-emerald-600 text-white shadow-sm'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-700/60'
               }`}
             >
-              <ArrowLeftRight className="h-4 w-4 shrink-0 pointer-events-none" />
+              <ArrowLeftRight className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0 pointer-events-none" />
               <span className="pointer-events-none">Đổi đơn vị</span>
             </button>
           </div>
         </div>
 
         {/* Tab Body */}
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain overflow-x-hidden p-4 sm:p-5">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain overflow-x-hidden p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-4">
           {activeTab === 'calc' ? (
-            <div className="space-y-3">
+            <div className="space-y-2">
               {/* Màn hình hiển thị kết quả */}
-              <div className="rounded-xl bg-slate-800 border border-slate-700 p-3.5 sm:p-4 space-y-2">
-                <div className="flex items-center justify-between gap-2 min-h-[20px]">
-                  <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-slate-400 shrink-0">
-                    <span className="px-1.5 py-0.5 rounded bg-slate-900/70 border border-slate-700/80 text-sky-400">
+              <div className="rounded-xl bg-slate-800 border border-slate-700 px-3 py-2 space-y-1">
+                <div className="flex items-center justify-between gap-2 min-h-[24px]">
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="px-1.5 py-0.5 rounded bg-slate-900/70 border border-slate-700/80 text-[11px] font-mono text-sky-400 leading-none">
                       Ans = {formatCalcResult(lastAnswer)}
                     </span>
-                  </span>
 
-                  <span className="font-mono text-xs text-slate-400 truncate text-right">
+                    <button
+                      type="button"
+                      onClick={handleCopyDisplay}
+                      disabled={!displayValue || displayValue === 'Lỗi'}
+                      title="Sao chép kết quả"
+                      aria-label="Sao chép kết quả"
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-900/70 border border-slate-700/80 text-[11px] font-medium text-slate-300 hover:border-emerald-500/60 hover:text-emerald-400 disabled:opacity-40 transition-colors cursor-pointer leading-none"
+                    >
+                      {copied ? (
+                        <>
+                          <Check className="h-3 w-3 text-emerald-400" />
+                          <span className="text-emerald-400">Đã chép</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3 w-3" />
+                          <span>Copy</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  <span className="font-mono text-[11px] text-slate-400 truncate text-right leading-tight">
                     {calcError ? (
                       <span className="text-red-400">{calcError}</span>
                     ) : (
@@ -822,42 +843,19 @@ const EngineeringWidget = memo(function EngineeringWidget({
                   </span>
                 </div>
 
-                <div className="flex items-end justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={handleCopyDisplay}
-                    disabled={!displayValue || displayValue === 'Lỗi'}
-                    title="Sao chép kết quả"
-                    aria-label="Sao chép kết quả"
-                    className="inline-flex items-center gap-1 min-h-[32px] px-2.5 py-1 rounded-lg bg-slate-900/70 border border-slate-700/80 text-xs font-medium text-slate-300 hover:border-emerald-500/60 hover:text-emerald-400 disabled:opacity-40 transition-colors shrink-0 cursor-pointer"
-                  >
-                    {copied ? (
-                      <>
-                        <Check className="h-3.5 w-3.5 text-emerald-400" />
-                        <span className="text-emerald-400">Đã chép</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3.5 w-3.5" />
-                        <span>Copy</span>
-                      </>
-                    )}
-                  </button>
-
-                  <div
-                    aria-live="polite"
-                    className={`flex-1 text-right font-mono text-2xl sm:text-3xl font-bold tabular-nums break-all leading-tight ${
-                      calcError ? 'text-red-400' : 'text-slate-100'
-                    }`}
-                  >
-                    {displayValue}
-                  </div>
+                <div
+                  aria-live="polite"
+                  className={`w-full text-right font-mono text-2xl sm:text-[28px] font-bold tabular-nums break-all leading-tight ${
+                    calcError ? 'text-red-400' : 'text-slate-100'
+                  }`}
+                >
+                  {displayValue}
                 </div>
               </div>
 
               {/* Thanh Lịch sử phép tính (8 phép gần nhất trong phiên) */}
               <div className="rounded-xl bg-slate-900/60 border border-slate-700/70 overflow-hidden">
-                <div className="flex items-center justify-between gap-2 px-3 py-2">
+                <div className="flex items-center justify-between gap-2 py-1.5 px-3 text-xs">
                   <button
                     type="button"
                     onClick={() => setHistoryOpen((prev) => !prev)}
@@ -885,9 +883,9 @@ const EngineeringWidget = memo(function EngineeringWidget({
                 </div>
 
                 {historyOpen && (
-                  <div className="border-t border-slate-700/70 max-h-36 overflow-y-auto overscroll-contain divide-y divide-slate-800/70">
+                  <div className="border-t border-slate-700/70 max-h-32 overflow-y-auto overscroll-contain divide-y divide-slate-800/70">
                     {historyItems.length === 0 ? (
-                      <p className="px-3 py-2.5 text-xs text-slate-400 text-center">
+                      <p className="px-3 py-2 text-xs text-slate-400 text-center">
                         Chưa có phép tính nào trong phiên làm việc.
                       </p>
                     ) : (
@@ -897,7 +895,7 @@ const EngineeringWidget = memo(function EngineeringWidget({
                           type="button"
                           onClick={() => handleApplyHistoryResult(item.result)}
                           title="Bấm để đưa kết quả lên màn hình tính tiếp"
-                          className="w-full flex items-center justify-between gap-3 px-3 py-2 text-left hover:bg-slate-800/70 transition-colors cursor-pointer"
+                          className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-left hover:bg-slate-800/70 transition-colors cursor-pointer"
                         >
                           <span className="font-mono text-xs text-slate-400 truncate">
                             {item.expr} =
@@ -920,7 +918,7 @@ const EngineeringWidget = memo(function EngineeringWidget({
                     type="button"
                     onClick={btn.onClick}
                     aria-label={btn.aria}
-                    className={`flex items-center justify-center min-h-[40px] rounded-lg border font-mono text-sm font-semibold transition-colors active:scale-[0.97] cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${getBtnClasses(btn.variant)}`}
+                    className={`flex items-center justify-center h-9 rounded-lg border font-mono text-xs sm:text-sm font-semibold transition-colors active:scale-[0.97] cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${getBtnClasses(btn.variant)}`}
                   >
                     {btn.label}
                   </button>
@@ -928,7 +926,7 @@ const EngineeringWidget = memo(function EngineeringWidget({
               </div>
 
               {/* Bàn phím chính (4 cột x 5 hàng) */}
-              <div className="grid grid-cols-4 gap-2">
+              <div className="grid grid-cols-4 gap-1.5">
                 {keypadButtons.map((btn) => {
                   const Icon = btn.icon;
                   return (
@@ -937,7 +935,7 @@ const EngineeringWidget = memo(function EngineeringWidget({
                       type="button"
                       onClick={btn.onClick}
                       aria-label={btn.aria || btn.label}
-                      className={`flex items-center justify-center min-h-[46px] rounded-lg border font-mono text-base font-semibold transition-colors active:scale-[0.97] cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${getBtnClasses(btn.variant)}`}
+                      className={`flex items-center justify-center h-10 sm:h-11 rounded-lg border font-mono text-base font-semibold transition-colors active:scale-[0.97] cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${getBtnClasses(btn.variant)}`}
                     >
                       {Icon ? <Icon className="h-4 w-4" /> : btn.label}
                     </button>
@@ -948,17 +946,6 @@ const EngineeringWidget = memo(function EngineeringWidget({
           ) : (
             <UnitConverterPanel />
           )}
-        </div>
-
-        {/* Mobile sticky close bar */}
-        <div className="sm:hidden sticky bottom-0 z-20 flex items-center justify-end bg-slate-900/90 backdrop-blur border-t border-slate-800 p-3 shrink-0">
-          <button
-            type="button"
-            onClick={onClose}
-            className="min-h-[40px] px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sm font-medium text-slate-200 cursor-pointer"
-          >
-            Đóng tiện ích
-          </button>
         </div>
       </div>
     </div>
