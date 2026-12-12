@@ -19,6 +19,7 @@ const AirEmissionsCalc = lazy(() => import('./pages/AirEmissionsCalc'));
 const SolidWasteCalc = lazy(() => import('./pages/SolidWasteCalc'));
 const MEPHydraulics = lazy(() => import('./pages/MEPHydraulics'));
 const ElectricalCalc = lazy(() => import('./pages/ElectricalCalc'));
+const PanelWiringBuilder = lazy(() => import('./pages/PanelWiringBuilder'));
 const OperationsCalc = lazy(() => import('./pages/OperationsCalc'));
 const DailyOperationLog = lazy(() => import('./pages/DailyOperationLog'));
 const BioDiagnostics = lazy(() => import('./pages/BioDiagnostics'));
@@ -58,6 +59,7 @@ const AppRoutes = memo(function AppRoutes() {
         <Route path="/chat-thai-ran" element={<SolidWasteCalc />} />
         <Route path="/mep-thuy-luc" element={<MEPHydraulics />} />
         <Route path="/dien-may-thoi-khi" element={<ElectricalCalc />} />
+        <Route path="/dau-noi-tu-dien" element={<PanelWiringBuilder />} />
         <Route path="/van-hanh" element={<OperationsCalc />} />
         <Route path="/nhat-ky-van-hanh" element={<DailyOperationLog />} />
         <Route path="/chan-doan-sinh-hoc" element={<BioDiagnostics />} />

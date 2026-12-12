@@ -7,6 +7,7 @@ import {
   Droplets,
   FlaskConical,
   Gauge,
+  Info,
   RefreshCw,
   Sparkles,
 } from 'lucide-react';
@@ -22,7 +23,7 @@ import { useProjectState } from '../hooks/useProjectState';
 const OPS_EQUIPMENT_LABELS = {
   nutrient: 'Hệ thống Châm Dinh dưỡng (N, P)',
   carbon: 'Hệ thống Châm Carbon (Mật rỉ/Methanol)',
-  alkalinity: 'Hệ thống Châm Kiềm (NaHCO₃)',
+  alkalinity: 'Hệ thống Châm Hóa chất Bù Kiềm',
   mbr_clean: 'Hệ thống Rửa màng MBR (MC/RC)',
   dosing_pump: 'Hệ thống Bơm Định lượng Hóa chất',
 };
@@ -30,10 +31,65 @@ const OPS_EQUIPMENT_LABELS = {
 const OPS_TABS = [
   { id: 'nutrient', label: 'Dinh dưỡng (100:5:1)', icon: FlaskConical },
   { id: 'carbon', label: 'Carbon khử Nitơ', icon: Beaker },
-  { id: 'alkalinity', label: 'Kiềm NaHCO₃ (7,14)', icon: Droplets },
+  { id: 'alkalinity', label: 'Bù Kiềm Nitrat hóa (7,14)', icon: Droplets },
   { id: 'mbr_clean', label: 'Rửa màng MBR (MC/RC)', icon: Sparkles },
   { id: 'dosing_pump', label: 'Bơm Định lượng', icon: Gauge },
 ];
+
+const ALK_CHEMICALS = {
+  nahco3: {
+    id: 'nahco3',
+    name: 'Baking Soda (NaHCO₃)',
+    shortName: 'NaHCO₃',
+    ratio: 1.68,
+    defaultPurity: 99,
+    isSolid: true,
+    tone: 'emerald',
+    note: 'An toàn nhất, tự đệm pH quanh mức 8.3, không gây sốc pH bể sinh học.',
+  },
+  na2co3: {
+    id: 'na2co3',
+    name: 'Soda công nghiệp (Na₂CO₃)',
+    shortName: 'Na₂CO₃',
+    ratio: 1.06,
+    defaultPurity: 99,
+    isSolid: true,
+    tone: 'sky',
+    note: 'Tiết kiệm lượng hóa chất hơn Baking Soda, cần khuấy tan hoàn toàn trước khi châm.',
+  },
+  naoh_solid: {
+    id: 'naoh_solid',
+    name: 'Xút vảy (NaOH rắn)',
+    shortName: 'NaOH rắn',
+    ratio: 0.8,
+    defaultPurity: 99,
+    isSolid: true,
+    tone: 'amber',
+    note: 'Cảnh báo: Xút làm tăng pH rất nhanh, nên châm bằng bơm định lượng kết hợp kiểm soát pH liên tục.',
+  },
+  naoh_liquid: {
+    id: 'naoh_liquid',
+    name: 'Xút lỏng (NaOH dung dịch)',
+    shortName: 'NaOH lỏng',
+    ratio: 0.8,
+    defaultPurity: 32,
+    isSolid: false,
+    tone: 'amber',
+    note: 'Cảnh báo: Xút làm tăng pH rất nhanh, nên châm bằng bơm định lượng kết hợp kiểm soát pH liên tục.',
+  },
+  caoh2: {
+    id: 'caoh2',
+    name: 'Vôi tôi (Ca(OH)₂)',
+    shortName: 'Ca(OH)₂',
+    ratio: 0.74,
+    defaultPurity: 90,
+    isSolid: true,
+    tone: 'amber',
+    note: 'Chi phí thấp nhưng dễ đóng cặn và nghẹt đường ống/bơm định lượng, cần khuấy liên tục trong bồn pha.',
+  },
+};
+
+const ALK_CHEMICAL_LIST = Object.values(ALK_CHEMICALS);
 
 export default function OperationsCalc() {
   const { hydraulics, bioQuality } = useAppContext();
@@ -57,7 +113,7 @@ export default function OperationsCalc() {
     sourceType: 'Molasses', // Molasses | Acetic99 | Acetic50 | Methanol
   });
 
-  // --- TAB 3: KIỀM NaHCO3 BÙ NITRAT HÓA ---
+  // --- TAB 3: HÓA CHẤT BÙ KIỀM NITRAT HÓA ---
   const [alk, setAlk] = useProjectState('ops_alk', {
     useStep4Nh4: true,
     nh4InMgL: bioQuality.nh4In,
@@ -66,6 +122,8 @@ export default function OperationsCalc() {
     alkTargetOutMgL: 70,
     hasAnoxicCredit: bioQuality.hasAnoxic,
     no3DenitMgL: bioQuality.no3DenitrifiedMgL,
+    chemType: 'nahco3',
+    purityPct: 99,
   });
 
   // --- TAB 4: RỬA MÀNG MBR (MC & RC) ---
@@ -162,7 +220,7 @@ export default function OperationsCalc() {
   const carbonLitersDay = carbonMassKgDay / carbonProps.density;
   const carbonLitersHour = carbonLitersDay / 24;
 
-  // === CALCULATIONS: 3. KIỀM NaHCO3 BÙ NITRAT HÓA ===
+  // === CALCULATIONS: 3. HÓA CHẤT BÙ KIỀM NITRAT HÓA ===
   const activeNh4In = alk.useStep4Nh4 ? bioQuality.nh4In : alk.nh4InMgL;
   const activeNh4Out = alk.useStep4Nh4 ? bioQuality.nh4Out : alk.nh4OutMgL;
   const deltaNh4MgL = Math.max(0, activeNh4In - activeNh4Out);
@@ -180,12 +238,28 @@ export default function OperationsCalc() {
   const alkRecoveredKgDay = (qDay * alkRecoveredMgL) / 1000;
 
   const alkRemainMgL = alk.alkInMgL - alkConsumedMgL + alkRecoveredMgL;
-  const alkDeficitMgL = Math.max(0, alk.alkTargetOutMgL - alkRemainMgL);
-  const alkDeficitKgDay = (qDay * alkDeficitMgL) / 1000;
-  // 1 kg kiềm CaCO3 cần 1.68 kg NaHCO3 nguyên chất -> ~1.70 kg NaHCO3 99%
-  const nahco3KgDay = alkDeficitKgDay * 1.7;
-  const nahco3KgHour = nahco3KgDay / 24;
-  const nahco3Bags25Kg = nahco3KgDay / 25;
+  const alkNeedMgL = Math.max(0, alk.alkTargetOutMgL - alkRemainMgL);
+  const alkDeficitKgDay = (qDay * alkNeedMgL) / 1000;
+
+  // Hóa chất bù kiềm đang chọn (tương thích ngược với state cũ không có chemType/purityPct)
+  const alkChemKey = ALK_CHEMICALS[alk.chemType] ? alk.chemType : 'nahco3';
+  const selectedChem = ALK_CHEMICALS[alkChemKey];
+  const rawAlkPurity =
+    alk.purityPct !== undefined && alk.purityPct !== null
+      ? Number(alk.purityPct)
+      : selectedChem.defaultPurity;
+  const alkPurityPct = Number.isFinite(rawAlkPurity)
+    ? Math.max(0, Math.min(100, rawAlkPurity))
+    : selectedChem.defaultPurity;
+  const alkChemRatioActual =
+    alkPurityPct > 0 ? selectedChem.ratio / (alkPurityPct / 100) : 0;
+  const chemDosageMgL =
+    alkPurityPct > 0
+      ? (alkNeedMgL * selectedChem.ratio) / (alkPurityPct / 100)
+      : 0;
+  const chemKgDay = (chemDosageMgL * qDay) / 1000;
+  const chemKgHour = chemKgDay / 24;
+  const chemBags25Kg = chemKgDay / 25;
   const isAlkSafeWithoutDose = alkRemainMgL >= alk.alkTargetOutMgL;
 
   // === CALCULATIONS: 4. RỬA MÀNG MBR (MC & RC) ===
@@ -251,9 +325,9 @@ export default function OperationsCalc() {
             Sổ Tay Vận Hành Di Động & Pha Chế Hóa Chất
           </h1>
           <p className="text-sm text-slate-400 max-w-2xl">
-            Tra cứu nhanh định lượng Ure/DAP/H₃PO₄, Mật rỉ/Acid Acetic, Kiềm
-            NaHCO₃ và bảng pha chế lít dung dịch rửa màng MBR (MC/RC) ngay tại
-            hiện trường.
+            Tra cứu nhanh định lượng Ure/DAP/H₃PO₄, Mật rỉ/Acid Acetic, Hóa chất
+            bù kiềm (NaHCO₃/Na₂CO₃/NaOH/Vôi) và bảng pha chế lít dung dịch rửa
+            màng MBR (MC/RC) ngay tại hiện trường.
           </p>
         </div>
 
@@ -559,18 +633,18 @@ export default function OperationsCalc() {
         </div>
       )}
 
-      {/* TAB 3: KIỀM NaHCO3 BÙ NITRAT HÓA */}
+      {/* TAB 3: HÓA CHẤT BÙ KIỀM NITRAT HÓA */}
       {activeTab === 'alkalinity' && (
         <div className="space-y-6">
           <section className="rounded-xl bg-slate-800 border border-slate-700/80 p-5 sm:p-6 space-y-5 print:bg-transparent print:border print:border-gray-300 print:shadow-none print:text-gray-900">
             <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-700/70">
               <div>
                 <h2 className="text-lg font-semibold text-slate-100">
-                  1. Tính Kiềm NaHCO₃ bù Nitrat hóa (7,14 g kiềm / g NH₄⁺)
+                  1. Tính Hóa chất Bù Kiềm Nitrat hóa (7,14 g kiềm / g NH₄⁺)
                 </h2>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Kiểm tra tụt độ kiềm cuối bể Aerotank và định lượng Baking Soda
-                  NaHCO₃ giữ pH ổn định 7,0–7,5.
+                  Kiểm tra tụt độ kiềm cuối bể Aerotank và định lượng hóa chất bù
+                  kiềm ({selectedChem.name}) giữ pH ổn định 7,0–7,5.
                 </p>
               </div>
               <label className="inline-flex items-center gap-2.5 min-h-[44px] px-3.5 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs font-medium text-slate-200 cursor-pointer">
@@ -582,7 +656,10 @@ export default function OperationsCalc() {
                   }
                   className="h-4 w-4 accent-emerald-500 rounded"
                 />
-                <span>Lấy ΔNH₄⁺ từ Bước 4 ({bioQuality.nh4In}→{bioQuality.nh4Out} mg/L)</span>
+                <span>
+                  Lấy ΔNH₄⁺ từ Bước 4 ({bioQuality.nh4In}→{bioQuality.nh4Out}{' '}
+                  mg/L)
+                </span>
               </label>
             </div>
 
@@ -630,6 +707,52 @@ export default function OperationsCalc() {
                 onChange={(v) => setAlk((p) => ({ ...p, alkTargetOutMgL: v }))}
               />
 
+              <div>
+                <label
+                  htmlFor="alk-chem-type"
+                  className="block text-sm font-medium text-slate-200 mb-2"
+                >
+                  Loại hóa chất bù kiềm
+                </label>
+                <select
+                  id="alk-chem-type"
+                  value={alkChemKey}
+                  onChange={(e) => {
+                    const nextChem =
+                      ALK_CHEMICALS[e.target.value] || ALK_CHEMICALS.nahco3;
+                    setAlk((p) => ({
+                      ...p,
+                      chemType: nextChem.id,
+                      purityPct: nextChem.defaultPurity,
+                    }));
+                  }}
+                  className="w-full min-h-[44px] rounded-lg bg-slate-900 border border-slate-700 px-3.5 py-2 text-sm text-slate-100 focus:outline-none focus:border-emerald-500"
+                >
+                  {ALK_CHEMICAL_LIST.map((chem) => (
+                    <option key={chem.id} value={chem.id}>
+                      {chem.name} — {chem.ratio.toFixed(2).replace('.', ',')} g/g
+                      CaCO₃ (mặc định {chem.defaultPurity}%)
+                    </option>
+                  ))}
+                </select>
+                <p className="mt-1.5 text-xs text-slate-400">
+                  Hệ số nguyên chất: {selectedChem.ratio.toFixed(2).replace('.', ',')}{' '}
+                  g {selectedChem.shortName} / g CaCO₃
+                </p>
+              </div>
+
+              <NumberField
+                id="alk-purity"
+                label="Nồng độ / Độ tinh khiết thương phẩm"
+                unit="%"
+                value={alkPurityPct}
+                min={1}
+                max={100}
+                step={1}
+                onChange={(v) => setAlk((p) => ({ ...p, purityPct: v }))}
+                helperText={`Mặc định ${selectedChem.defaultPurity}% — có thể nhập tay (VD: Xút lỏng 45%, Vôi 85%)`}
+              />
+
               <div className="flex items-end">
                 <label className="w-full min-h-[44px] inline-flex items-center gap-2.5 px-3.5 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs font-medium text-slate-200 cursor-pointer">
                   <input
@@ -665,45 +788,89 @@ export default function OperationsCalc() {
               ok={isAlkSafeWithoutDose}
               summaryLabel="Thông số pha chế"
               titleOk="ĐỘ KIỀM TỰ NHIÊN ĐỦ CHO NITRAT HÓA"
-              titleFail={`CẢNH BÁO THIẾU KIỀM — CẦN CHÂM ${nahco3KgDay.toFixed(1)} kg NaHCO₃/ngày`}
+              titleFail={
+                alkPurityPct <= 0
+                  ? 'ĐỘ TINH KHIẾT HÓA CHẤT PHẢI LỚN HƠN 0%'
+                  : `CẢNH BÁO THIẾU KIỀM — CẦN CHÂM ${chemKgDay.toFixed(1)} kg ${selectedChem.shortName} (${alkPurityPct}%)/ngày`
+              }
               message={
                 isAlkSafeWithoutDose
-                  ? `Độ kiềm dự kiến còn lại = ${alkRemainMgL.toFixed(1)} mg CaCO₃/L (≥ ngưỡng giữ ${alk.alkTargetOutMgL} mg/L). Không cần châm thêm NaHCO₃.`
-                  : `Nitrat hóa tiêu thụ ${alkConsumedMgL.toFixed(1)} mg CaCO₃/L làm kiềm còn lại tụt xuống ${alkRemainMgL.toFixed(1)} mg/L (< ${alk.alkTargetOutMgL} mg/L). Cần bổ sung ${nahco3KgDay.toFixed(1)} kg NaHCO₃/ngày (~${nahco3Bags25Kg.toFixed(1)} bao 25 kg/ngày) để tránh tụt pH!`
+                  ? `Độ kiềm dự kiến còn lại = ${alkRemainMgL.toFixed(1)} mg CaCO₃/L (≥ ngưỡng giữ ${alk.alkTargetOutMgL} mg/L). Không cần châm thêm ${selectedChem.name}.`
+                  : alkPurityPct <= 0
+                  ? 'Vui lòng nhập nồng độ / độ tinh khiết thương phẩm lớn hơn 0% để tính định lượng hóa chất bù kiềm.'
+                  : `Nitrat hóa tiêu thụ ${alkConsumedMgL.toFixed(1)} mg CaCO₃/L làm kiềm còn lại tụt xuống ${alkRemainMgL.toFixed(1)} mg/L (< ${alk.alkTargetOutMgL} mg/L). Cần bổ sung ${chemDosageMgL.toFixed(1)} mg/L ${selectedChem.name} ${alkPurityPct}% — tương đương ${chemKgDay.toFixed(1)} kg/ngày (${chemKgHour.toFixed(2)} kg/giờ${selectedChem.isSolid ? `, ~${chemBags25Kg.toFixed(1)} bao 25 kg/ngày` : ''}) để tránh tụt pH!`
               }
               summaryRight={
                 isAlkSafeWithoutDose
                   ? `Dư ${alkRemainMgL.toFixed(0)} mg/L`
-                  : `${nahco3KgDay.toFixed(1)} kg NaHCO₃/ng`
+                  : alkPurityPct <= 0
+                  ? 'Kiểm tra %'
+                  : `${chemKgDay.toFixed(1)} kg ${selectedChem.shortName}/ng`
               }
             />
 
+            {/* Lưu ý vận hành động theo loại hóa chất bù kiềm */}
+            <div
+              className={`rounded-xl border px-4 py-3 flex items-start gap-3 text-xs sm:text-sm leading-relaxed print:bg-transparent print:border-gray-400 print:text-gray-900 print:break-inside-avoid ${
+                selectedChem.tone === 'amber'
+                  ? 'border-amber-500/40 bg-amber-500/15 text-amber-200'
+                  : selectedChem.tone === 'sky'
+                  ? 'border-sky-500/30 bg-sky-500/15 text-sky-200'
+                  : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
+              }`}
+            >
+              {selectedChem.tone === 'amber' ? (
+                <AlertTriangle className="h-4 w-4 sm:h-5 sm:w-5 text-amber-400 shrink-0 mt-0.5 print:text-gray-900" />
+              ) : (
+                <Info
+                  className={`h-4 w-4 sm:h-5 sm:w-5 shrink-0 mt-0.5 print:text-gray-900 ${
+                    selectedChem.tone === 'sky'
+                      ? 'text-sky-400'
+                      : 'text-emerald-400'
+                  }`}
+                />
+              )}
+              <div className="min-w-0 flex-1">
+                <span className="font-semibold">
+                  Lưu ý vận hành ({selectedChem.name}):{' '}
+                </span>
+                <span>{selectedChem.note}</span>
+              </div>
+            </div>
+
             <SummaryTable
-              headers={['Hạng mục cân bằng kiềm', 'Nồng độ (mg CaCO₃/L)', 'Khối lượng ngày', 'Ghi chú hóa học']}
+              headers={[
+                'Hạng mục cân bằng kiềm',
+                'Nồng độ / Định mức',
+                'Khối lượng ngày',
+                'Ghi chú hóa học',
+              ]}
               rows={[
                 [
                   'Kiềm tiêu thụ do Nitrat hóa (7,14 × ΔNH₄⁺)',
-                  `−${alkConsumedMgL.toFixed(1)} mg/L`,
+                  `−${alkConsumedMgL.toFixed(1)} mg CaCO₃/L`,
                   `${alkConsumedKgDay.toFixed(1)} kg CaCO₃/ng`,
                   `ΔNH₄⁺ = ${deltaNh4MgL.toFixed(1)} mg/L (${nh4RemovedKgDay.toFixed(1)} kg N/ng)`,
                 ],
                 [
                   'Kiềm hoàn lại từ bể Anoxic (3,57 × ΔNO₃⁻)',
-                  `+${alkRecoveredMgL.toFixed(1)} mg/L`,
+                  `+${alkRecoveredMgL.toFixed(1)} mg CaCO₃/L`,
                   `${alkRecoveredKgDay.toFixed(1)} kg CaCO₃/ng`,
                   alk.hasAnoxicCredit ? 'Đang tính hoàn kiềm' : 'Không có Anoxic',
                 ],
                 [
                   'Kiềm còn lại nếu không châm / Thiếu hụt cần bù',
-                  `${alkRemainMgL.toFixed(1)} / Thiếu ${alkDeficitMgL.toFixed(1)} mg/L`,
+                  `${alkRemainMgL.toFixed(1)} / Thiếu ${alkNeedMgL.toFixed(1)} mg CaCO₃/L`,
                   `${alkDeficitKgDay.toFixed(1)} kg CaCO₃/ng`,
                   `Mục tiêu đầu ra ≥ ${alk.alkTargetOutMgL} mg/L`,
                 ],
                 [
-                  'Lượng NaHCO₃ (Baking Soda 99%) cần châm',
-                  `1,70 kg NaHCO₃ / kg CaCO₃`,
-                  `${nahco3KgDay.toFixed(2)} kg/ng (${nahco3KgHour.toFixed(2)} kg/h)`,
-                  `Tương đương ${nahco3Bags25Kg.toFixed(1)} bao (25 kg/bao)/ngày`,
+                  `Lượng ${selectedChem.name} (${alkPurityPct}%) cần châm`,
+                  `${chemDosageMgL.toFixed(1)} mg/L (${alkChemRatioActual.toFixed(2)} kg/kg CaCO₃)`,
+                  `${chemKgDay.toFixed(2)} kg/ng (${chemKgHour.toFixed(2)} kg/h)`,
+                  selectedChem.isSolid
+                    ? `Tương đương ${chemBags25Kg.toFixed(1)} bao (25 kg/bao)/ngày`
+                    : `Dung dịch thương phẩm ${alkPurityPct}% (hệ số nguyên chất ${selectedChem.ratio.toFixed(2)})`,
                 ],
               ]}
             />

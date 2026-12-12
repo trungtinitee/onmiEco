@@ -3,6 +3,7 @@ import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
   BookOpenCheck,
+  Cable,
   ChevronDown,
   ClipboardList,
   CloudCog,
@@ -143,6 +144,13 @@ export const ACCORDION_GROUPS = [
         label: 'Điện động lực & Máy thổi khí',
         shortLabel: 'Điện & Thổi khí',
         icon: Zap,
+      },
+      {
+        to: '/dau-noi-tu-dien',
+        label: 'Đấu nối Tủ điện',
+        shortLabel: 'Đấu nối Tủ điện',
+        hint: 'Trợ lý đấu nối tủ điện điều khiển, sơ đồ chân, thi công A4 & vật tư BOM',
+        icon: Cable,
       },
       {
         to: '/van-hanh',

@@ -100,14 +100,14 @@ const FloatingToolMenu = memo(function FloatingToolMenu({
         />
       )}
 
-      <div className="no-print print:hidden fixed bottom-5 right-4 sm:bottom-6 sm:right-6 z-[90] flex flex-col items-end gap-3 max-w-[calc(100vw-2rem)]">
+      <div className="no-print print:hidden fixed bottom-5 right-4 sm:bottom-6 sm:right-6 z-[90] flex flex-col items-end gap-3 max-w-[calc(100vw-2rem)] pointer-events-none">
         {/* Speed Dial Action Buttons */}
         <div
           aria-hidden={!isOpen}
           className={`flex flex-col items-end gap-2.5 max-w-full transition-all duration-200 ${
             isOpen
-              ? 'opacity-100 translate-y-0 pointer-events-auto'
-              : 'opacity-0 translate-y-4 pointer-events-none'
+              ? 'opacity-100 translate-y-0 pointer-events-auto visible'
+              : 'opacity-0 translate-y-4 pointer-events-none invisible'
           }`}
         >
           {actions.map((action) => {
@@ -149,7 +149,7 @@ const FloatingToolMenu = memo(function FloatingToolMenu({
           aria-expanded={isOpen}
           aria-label={isOpen ? 'Đóng trạm tiện ích' : 'Mở trạm tiện ích kỹ sư'}
           title={isOpen ? 'Đóng menu tiện ích' : 'Trạm tiện ích nổi omniEco'}
-          className="flex items-center justify-center h-14 w-14 rounded-full bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white shadow-xl shadow-emerald-950/60 border border-emerald-400/30 transition-all duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
+          className="pointer-events-auto flex items-center justify-center h-14 w-14 rounded-full bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white shadow-xl shadow-emerald-950/60 border border-emerald-400/30 transition-all duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
         >
           <span
             className={`transition-transform duration-200 ${
