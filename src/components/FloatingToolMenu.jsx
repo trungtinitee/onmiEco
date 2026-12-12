@@ -8,6 +8,8 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import { useAppContext } from '../context/AppContext';
+import ConfirmActionModal from './ConfirmActionModal';
 
 const FloatingToolMenu = memo(function FloatingToolMenu({
   onPrintPdf,
@@ -15,11 +17,22 @@ const FloatingToolMenu = memo(function FloatingToolMenu({
   onResetData,
 }) {
   const [isOpen, setIsOpen] = useState(false);
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+  const { currentProject } = useAppContext();
   const navigate = useNavigate();
   const location = useLocation();
 
   const handleClose = useCallback(() => setIsOpen(false), []);
   const handleToggle = useCallback(() => setIsOpen((prev) => !prev), []);
+
+  const handleCancelReset = useCallback(() => {
+    setConfirmResetOpen(false);
+  }, []);
+
+  const handleConfirmReset = useCallback(() => {
+    setConfirmResetOpen(false);
+    onResetData?.();
+  }, [onResetData]);
 
   const handleOpenOperationLog = useCallback(() => {
     setIsOpen(false);
@@ -81,12 +94,12 @@ const FloatingToolMenu = memo(function FloatingToolMenu({
         delayClass: 'delay-0',
         onClick: () => {
           setIsOpen(false);
-          onResetData?.();
+          setConfirmResetOpen(true);
         },
         tone: 'hover:bg-red-600 hover:border-red-500 hover:text-white text-amber-400',
       },
     ],
-    [handleOpenOperationLog, onPrintPdf, onOpenWidget, onResetData]
+    [handleOpenOperationLog, onPrintPdf, onOpenWidget]
   );
 
   return (
@@ -164,6 +177,17 @@ const FloatingToolMenu = memo(function FloatingToolMenu({
           </span>
         </button>
       </div>
+
+      <ConfirmActionModal
+        isOpen={confirmResetOpen}
+        title="Xác nhận Xóa dữ liệu?"
+        projectName={currentProject?.name}
+        actionType="delete"
+        confirmLabel="Xác nhận xóa"
+        cancelLabel="Hủy bỏ"
+        onConfirm={handleConfirmReset}
+        onCancel={handleCancelReset}
+      />
     </>
   );
 });

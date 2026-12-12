@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
 import { LOGO_BASE64 } from '../constants/branding';
+import ConfirmActionModal from './ConfirmActionModal';
 
 export const DASHBOARD_ITEM = {
   to: '/',
@@ -218,11 +219,13 @@ const Sidebar = memo(function Sidebar({ isOpen, onClose, onNotify }) {
   const fileInputRef = useRef(null);
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const [expandedGroup, setExpandedGroup] = useState(
     () => findGroupIdByPath(location.pathname) || 'wastewater'
   );
 
   const {
+    currentProject,
     resetDefaults,
     exportProjectJson,
     importProjectJson,
@@ -323,11 +326,23 @@ const Sidebar = memo(function Sidebar({ isOpen, onClose, onNotify }) {
     [importProjectJson, onNotify, onClose]
   );
 
-  const handleResetDefaults = useCallback(() => {
+  const handleRequestResetDefaults = useCallback(() => {
+    setConfirmResetOpen(true);
+  }, []);
+
+  const handleCancelResetDefaults = useCallback(() => {
+    setConfirmResetOpen(false);
+  }, []);
+
+  const handleConfirmResetDefaults = useCallback(() => {
+    setConfirmResetOpen(false);
     resetDefaults();
-    onNotify?.(true, 'Đã khôi phục thông số mặc định (Q = 1.000 m³/ngày).');
+    onNotify?.(
+      true,
+      `Đã khôi phục thông số mặc định cho dự án "${currentProject?.name || 'Dự án mặc định'}" (Q = 1.000 m³/ngày).`
+    );
     onClose?.();
-  }, [resetDefaults, onNotify, onClose]);
+  }, [resetDefaults, onNotify, onClose, currentProject?.name]);
 
   const handleNavClick = useCallback(() => {
     setSearchQuery('');
@@ -613,7 +628,7 @@ const Sidebar = memo(function Sidebar({ isOpen, onClose, onNotify }) {
                     <button
                       type="button"
                       tabIndex={utilitiesExpanded ? 0 : -1}
-                      onClick={handleResetDefaults}
+                      onClick={handleRequestResetDefaults}
                       title="Đặt lại thông số mặc định"
                       className="w-full flex items-center gap-2.5 min-h-[42px] pl-8 pr-3 py-2 rounded-r-lg text-sm font-medium text-slate-300 hover:bg-slate-800/80 hover:text-slate-100 border-l-4 border-transparent transition-colors text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
                     >
@@ -627,6 +642,17 @@ const Sidebar = memo(function Sidebar({ isOpen, onClose, onNotify }) {
           </div>
         </nav>
       </aside>
+
+      <ConfirmActionModal
+        isOpen={confirmResetOpen}
+        title="Xác nhận Khôi phục mặc định?"
+        projectName={currentProject?.name}
+        actionType="reset"
+        confirmLabel="Xác nhận khôi phục"
+        cancelLabel="Hủy bỏ"
+        onConfirm={handleConfirmResetDefaults}
+        onCancel={handleCancelResetDefaults}
+      />
     </>
   );
 });

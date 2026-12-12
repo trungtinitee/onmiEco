@@ -1,10 +1,14 @@
 import { useState } from 'react';
 import {
+  AlertTriangle,
   Box,
+  CheckCircle2,
   Cpu,
   Gauge,
   GitCommitHorizontal,
+  Info,
   RotateCcw,
+  Wind,
   Wrench,
 } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
@@ -22,6 +26,7 @@ const MEP_EQUIPMENT_LABELS = {
   pump: 'Trạm Bơm công nghệ',
   hopper: 'Phễu thu bùn Inox',
   eductor: 'Bộ trộn tĩnh & Eductor',
+  airlift: 'Hệ thống Bơm Airlift',
 };
 
 const MEP_TABS = [
@@ -29,7 +34,62 @@ const MEP_TABS = [
   { id: 'pump', label: 'Bơm công nghệ', icon: Gauge },
   { id: 'hopper', label: 'Phễu thu bùn Inox', icon: Box },
   { id: 'eductor', label: 'Bộ trộn tĩnh & Eductor', icon: Cpu },
+  { id: 'airlift', label: 'Bơm Airlift', icon: Wind },
 ];
+
+const AIRLIFT_FLUID_TYPES = {
+  water: {
+    id: 'water',
+    label: 'Nước thải loãng / Tuần hoàn nội bộ (K = 1,0)',
+    shortLabel: 'Nước thải / Tuần hoàn',
+    kFactor: 1.0,
+  },
+  ras: {
+    id: 'ras',
+    label: 'Bùn hoạt tính tuần hoàn RAS (K = 1,2)',
+    shortLabel: 'Bùn tuần hoàn RAS',
+    kFactor: 1.2,
+  },
+  was: {
+    id: 'was',
+    label: 'Bùn đặc / Xả bùn dư WAS (K = 1,35)',
+    shortLabel: 'Bùn đặc / Xả bùn WAS',
+    kFactor: 1.35,
+  },
+};
+
+const AIRLIFT_FLUID_LIST = Object.values(AIRLIFT_FLUID_TYPES);
+const AIRLIFT_RISER_SIZES_MM = [42, 49, 60, 76, 90, 114, 140, 168];
+const AIRLIFT_AIR_SIZES_MM = [21, 27, 34, 42, 49, 60];
+
+const selectAirliftPipe = (qM3h, sizesMm, maxVelMs) => {
+  const qM3s = Math.max(0, Number(qM3h) || 0) / 3600;
+  let chosen = null;
+
+  for (const odMm of sizesMm) {
+    const idMm = odMm * 0.9;
+    const areaM2 = (Math.PI * Math.pow(idMm / 1000, 2)) / 4;
+    const velMs = areaM2 > 0 ? qM3s / areaM2 : 0;
+    chosen = {
+      odMm,
+      idMm,
+      velMs,
+      ok: velMs <= maxVelMs,
+    };
+    if (velMs <= maxVelMs) {
+      break;
+    }
+  }
+
+  return (
+    chosen || {
+      odMm: sizesMm[sizesMm.length - 1],
+      idMm: sizesMm[sizesMm.length - 1] * 0.9,
+      velMs: 0,
+      ok: true,
+    }
+  );
+};
 
 // Quy chuẩn đường kính trong thực tế (mm) theo vật liệu thị trường
 const PIPE_CATALOG = [
@@ -155,6 +215,15 @@ export default function MEPHydraulics() {
     entrainmentRatio: 3.5, // 1 m3 động lực cuốn theo 3.5 m3 nước bể
     numEductors: 4,
     nozzleDiaMm: 22,
+  });
+
+  // --- TAB 5: TÍNH TOÁN BƠM AIRLIFT ---
+  const [airlift, setAirlift] = useProjectState('mep_airlift', {
+    qLiquidM3h: 5,
+    submergenceM: 2.8,
+    liftM: 0.8,
+    fluidType: 'water', // water | ras | was
+    headLossM: 0.5,
   });
 
   // === CALCULATIONS: 1. ỐNG THỦY LỰC ===
@@ -381,6 +450,66 @@ export default function MEPHydraulics() {
   const isEductorAllOk =
     isMixVelOk && isMixGOk && isEductorTurnoverOk && isNozzleVelOk;
 
+  // === CALCULATIONS: 5. TÍNH TOÁN BƠM AIRLIFT ===
+  const alQLiquidM3h = Math.max(0, Number(airlift.qLiquidM3h) || 0);
+  const alSubmergenceM = Math.max(0, Number(airlift.submergenceM) || 0);
+  const alLiftM = Math.max(0, Number(airlift.liftM) || 0);
+  const alHeadLossM = Math.max(0, Number(airlift.headLossM) || 0);
+  const alFluid =
+    AIRLIFT_FLUID_TYPES[airlift.fluidType] || AIRLIFT_FLUID_TYPES.water;
+
+  const alTotalHeightM = alSubmergenceM + alLiftM;
+  const alSubmergenceRatioPct =
+    alTotalHeightM > 0 ? (alSubmergenceM / alTotalHeightM) * 100 : 0;
+
+  const alCoeffC =
+    alSubmergenceRatioPct >= 75
+      ? 10.5
+      : alSubmergenceRatioPct >= 70
+      ? 10.0
+      : alSubmergenceRatioPct >= 65
+      ? 9.5
+      : alSubmergenceRatioPct >= 60
+      ? 9.0
+      : alSubmergenceRatioPct >= 50
+      ? 8.0
+      : 7.0;
+
+  const alLogTerm =
+    alSubmergenceM > 0 ? Math.log10((alSubmergenceM + 10.33) / 10.33) : 0;
+  const alAirWaterRatio =
+    alLogTerm > 0 && alSubmergenceM > 0
+      ? (alLiftM / (alCoeffC * alLogTerm)) * alFluid.kFactor
+      : 0;
+
+  const alQAirM3h = alQLiquidM3h * alAirWaterRatio;
+  const alQAirLmin = (alQAirM3h * 1000) / 60;
+
+  const alPMinM = alSubmergenceM + alHeadLossM;
+  const alPMinKpa = alPMinM * 9.81;
+  const alPMinBar = alPMinM * 0.0981;
+
+  const alRiserPipe = selectAirliftPipe(
+    alQLiquidM3h,
+    AIRLIFT_RISER_SIZES_MM,
+    1.2
+  );
+  const alAirPipe = selectAirliftPipe(alQAirM3h, AIRLIFT_AIR_SIZES_MM, 15);
+
+  const alSubmergenceStatus =
+    alSubmergenceRatioPct >= 65
+      ? 'optimal'
+      : alSubmergenceRatioPct >= 55
+      ? 'moderate'
+      : 'low';
+
+  const alSubmergenceMessage =
+    alSubmergenceStatus === 'optimal'
+      ? 'Tối ưu, hiệu suất bơm cao, tiết kiệm khí.'
+      : alSubmergenceStatus === 'moderate'
+      ? 'Đạt yêu cầu vận hành (mức trung bình).'
+      : 'Tỷ lệ ngập thấp! Bơm kém hiệu quả hoặc không lên nước. Cần hạ sâu điểm cấp khí hoặc giảm chiều cao nâng.';
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -392,7 +521,7 @@ export default function MEPHydraulics() {
           <p className="text-sm text-slate-400 max-w-2xl">
             Tính chọn đường kính ống danh định (DN), gợi ý vật liệu theo nhiệt
             độ/hóa chất, kiểm tra ngược vận tốc (0,6–2,5 m/s), bơm công nghệ,
-            phễu Inox 304 và bộ trộn tĩnh Eductor.
+            phễu Inox 304, bộ trộn tĩnh Eductor và bơm Airlift.
           </p>
         </div>
 
@@ -1446,6 +1575,410 @@ export default function MEPHydraulics() {
                 },
               ]}
             />
+          </section>
+        </div>
+      )}
+
+      {/* TAB 5: TÍNH TOÁN BƠM AIRLIFT */}
+      {activeTab === 'airlift' && (
+        <div className="space-y-6">
+          <section className="rounded-xl bg-slate-800 border border-slate-700/80 p-5 sm:p-6 space-y-5 print:bg-transparent print:border print:border-gray-300 print:shadow-none print:text-gray-900">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 pb-3 border-b border-slate-700/70">
+              <div>
+                <h2 className="text-lg font-semibold text-slate-100">
+                  1. Tính toán Bơm Airlift (Ingersoll-Rand hệ mét)
+                </h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Kiểm tra tỷ lệ ngập S, tính lưu lượng khí nén cần cấp, áp suất
+                  tối thiểu tại điểm thổi khí và đề xuất cỡ ống nâng / ống khí.
+                </p>
+              </div>
+              <span className="font-mono text-xs text-emerald-400 tabular-nums">
+                L_ống = {Number(alTotalHeightM || 0).toFixed(2)} m · Hệ số C ={' '}
+                {Number(alCoeffC || 0).toFixed(1)}
+              </span>
+            </div>
+
+            {/* Thông số đầu vào */}
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+              <NumberField
+                id="al-q-liquid"
+                label="Lưu lượng nước/bùn cần bơm (Q_lỏng)"
+                unit="m³/h"
+                value={airlift.qLiquidM3h}
+                min={0.1}
+                max={500}
+                step={0.5}
+                onChange={(v) =>
+                  setAirlift((p) => ({ ...p, qLiquidM3h: v }))
+                }
+                helperText="Lưu lượng tuần hoàn nội bộ, bơm bùn RAS hoặc xả bùn WAS"
+              />
+
+              <NumberField
+                id="al-submergence"
+                label="Chiều cao ngập ống (H_s)"
+                unit="m"
+                value={airlift.submergenceM}
+                min={0.1}
+                max={20}
+                step={0.1}
+                onChange={(v) =>
+                  setAirlift((p) => ({ ...p, submergenceM: v }))
+                }
+                helperText="Từ điểm cấp khí nén đến mực nước hoạt động trong bể"
+              />
+
+              <NumberField
+                id="al-lift"
+                label="Chiều cao nâng (H_l)"
+                unit="m"
+                value={airlift.liftM}
+                min={0.1}
+                max={10}
+                step={0.1}
+                onChange={(v) => setAirlift((p) => ({ ...p, liftM: v }))}
+                helperText="Từ mực nước bể lên đến tâm ống xả phía trên"
+              />
+
+              <div>
+                <label
+                  htmlFor="al-fluid-type"
+                  className="block text-sm font-medium text-slate-200 mb-2"
+                >
+                  Loại chất lỏng bơm
+                </label>
+                <select
+                  id="al-fluid-type"
+                  value={alFluid.id}
+                  onChange={(e) =>
+                    setAirlift((p) => ({ ...p, fluidType: e.target.value }))
+                  }
+                  className="w-full min-h-[44px] rounded-lg bg-slate-900 border border-slate-700 px-3.5 py-2 text-sm text-slate-100 focus:outline-none focus:border-emerald-500"
+                >
+                  {AIRLIFT_FLUID_LIST.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
+                <p className="mt-1.5 text-xs text-slate-400">
+                  Hệ số hiệu chỉnh độ nhớt / nồng độ bùn: K ={' '}
+                  {Number(alFluid.kFactor || 1).toFixed(2).replace('.', ',')}
+                </p>
+              </div>
+
+              <NumberField
+                id="al-headloss"
+                label="Tổn thất áp suất ống khí & van (Δh_khí)"
+                unit="mH₂O"
+                value={airlift.headLossM}
+                min={0}
+                max={5}
+                step={0.1}
+                onChange={(v) => setAirlift((p) => ({ ...p, headLossM: v }))}
+                helperText="Gợi ý: 0,3 – 0,8 mH₂O cho van điều tiết, co cút & đường ống"
+              />
+            </div>
+
+            {/* 4 Thẻ Kết quả Chính nổi bật */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
+              {/* Thẻ 1: Tỷ lệ ngập S */}
+              <div
+                className={`rounded-xl border p-4 sm:p-5 space-y-2.5 print:bg-transparent print:border-gray-400 print:break-inside-avoid ${
+                  alSubmergenceStatus === 'optimal'
+                    ? 'bg-emerald-500/10 border-emerald-500/40'
+                    : alSubmergenceStatus === 'moderate'
+                    ? 'bg-amber-500/10 border-amber-500/40'
+                    : 'bg-red-500/15 border-red-500/40'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className={`text-xs font-bold uppercase tracking-wider ${
+                      alSubmergenceStatus === 'optimal'
+                        ? 'text-emerald-400'
+                        : alSubmergenceStatus === 'moderate'
+                        ? 'text-amber-400'
+                        : 'text-red-400'
+                    }`}
+                  >
+                    1. Tỷ lệ ngập ống (S)
+                  </span>
+                  <span
+                    className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold border ${
+                      alSubmergenceStatus === 'optimal'
+                        ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                        : alSubmergenceStatus === 'moderate'
+                        ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                        : 'bg-red-500/15 border-red-500/40 text-red-300'
+                    }`}
+                  >
+                    {alSubmergenceStatus === 'optimal'
+                      ? 'Tối ưu (≥ 65%)'
+                      : alSubmergenceStatus === 'moderate'
+                      ? 'Trung bình (55–65%)'
+                      : 'Thấp (< 55%)'}
+                  </span>
+                </div>
+
+                <div
+                  className={`font-mono text-2xl sm:text-3xl font-extrabold tabular-nums ${
+                    alSubmergenceStatus === 'optimal'
+                      ? 'text-emerald-400'
+                      : alSubmergenceStatus === 'moderate'
+                      ? 'text-amber-400'
+                      : 'text-red-400'
+                  }`}
+                >
+                  {Number(alSubmergenceRatioPct || 0).toFixed(1)}%
+                </div>
+
+                <div className="h-2 w-full rounded-full bg-slate-900/80 border border-slate-700/70 overflow-hidden print:hidden">
+                  <div
+                    style={{
+                      width: `${Math.min(
+                        100,
+                        Math.max(0, Number(alSubmergenceRatioPct || 0))
+                      )}%`,
+                    }}
+                    className={`h-full transition-all duration-200 ${
+                      alSubmergenceStatus === 'optimal'
+                        ? 'bg-emerald-500'
+                        : alSubmergenceStatus === 'moderate'
+                        ? 'bg-amber-500'
+                        : 'bg-red-600'
+                    }`}
+                  />
+                </div>
+
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  {alSubmergenceMessage}
+                </p>
+              </div>
+
+              {/* Thẻ 2: Lưu lượng khí nén cần cấp */}
+              <div className="rounded-xl bg-sky-500/10 border border-sky-500/30 p-4 sm:p-5 space-y-2 print:bg-transparent print:border-gray-400 print:break-inside-avoid">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-sky-400">
+                    2. Lưu lượng khí nén cần cấp
+                  </span>
+                  <Wind className="h-4 w-4 text-sky-400 shrink-0" />
+                </div>
+
+                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                  <div className="font-mono text-2xl sm:text-3xl font-extrabold text-sky-300 tabular-nums">
+                    {Number(alQAirM3h || 0).toFixed(2)}{' '}
+                    <span className="text-base sm:text-lg font-semibold">
+                      m³/h
+                    </span>
+                  </div>
+                  <div className="font-mono text-sm sm:text-base font-bold text-slate-200 tabular-nums">
+                    ({Number(alQAirLmin || 0).toFixed(1)} L/phút)
+                  </div>
+                </div>
+
+                <p className="text-xs text-slate-400 font-mono tabular-nums">
+                  Tỷ số khí/nước V_a = {Number(alAirWaterRatio || 0).toFixed(2)}{' '}
+                  m³ khí/m³ lỏng · C = {Number(alCoeffC || 0).toFixed(1)} · K ={' '}
+                  {Number(alFluid.kFactor || 1).toFixed(2)}
+                </p>
+              </div>
+
+              {/* Thẻ 3: Áp suất khí tối thiểu */}
+              <div className="rounded-xl bg-slate-900/60 border border-slate-700/70 p-4 sm:p-5 space-y-2 print:bg-transparent print:border-gray-400 print:break-inside-avoid">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                    3. Áp suất khí tối thiểu tại điểm cấp
+                  </span>
+                  <Gauge className="h-4 w-4 text-emerald-400 shrink-0" />
+                </div>
+
+                <div className="font-mono text-2xl sm:text-3xl font-extrabold text-slate-100 tabular-nums">
+                  {Number(alPMinM || 0).toFixed(2)}{' '}
+                  <span className="text-base sm:text-lg font-semibold text-slate-300">
+                    mH₂O
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs text-emerald-400 tabular-nums">
+                  <span>{Number(alPMinKpa || 0).toFixed(1)} kPa</span>
+                  <span className="text-slate-500">·</span>
+                  <span>{Number(alPMinBar || 0).toFixed(3)} bar</span>
+                  <span className="text-slate-500">·</span>
+                  <span className="text-slate-400">
+                    (H_s {Number(alSubmergenceM || 0).toFixed(1)} + Δh{' '}
+                    {Number(alHeadLossM || 0).toFixed(1)} m)
+                  </span>
+                </div>
+              </div>
+
+              {/* Thẻ 4: Đề xuất Đường kính ống */}
+              <div className="rounded-xl bg-slate-900/60 border border-slate-700/70 p-4 sm:p-5 space-y-2.5 print:bg-transparent print:border-gray-400 print:break-inside-avoid">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                    4. Đề xuất Đường kính ống (uPVC / Inox)
+                  </span>
+                  <GitCommitHorizontal className="h-4 w-4 text-emerald-400 shrink-0" />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="rounded-lg bg-slate-800/80 border border-slate-700/70 px-3 py-2 print:bg-transparent print:border-gray-300">
+                    <div className="text-[11px] text-slate-400">
+                      Ống nâng nước/bùn (v ≤ 1,2 m/s)
+                    </div>
+                    <div className="mt-0.5 font-mono text-lg font-bold text-emerald-400 tabular-nums">
+                      Ø{alRiserPipe.odMm} mm
+                    </div>
+                    <div
+                      className={`font-mono text-[11px] tabular-nums ${
+                        alRiserPipe.ok ? 'text-slate-300' : 'text-red-400'
+                      }`}
+                    >
+                      v_w = {Number(alRiserPipe.velMs || 0).toFixed(2)} m/s (ID
+                      ≈ {Number(alRiserPipe.idMm || 0).toFixed(1)} mm)
+                    </div>
+                  </div>
+
+                  <div className="rounded-lg bg-slate-800/80 border border-slate-700/70 px-3 py-2 print:bg-transparent print:border-gray-300">
+                    <div className="text-[11px] text-slate-400">
+                      Ống cấp khí nén (v ≤ 15 m/s)
+                    </div>
+                    <div className="mt-0.5 font-mono text-lg font-bold text-sky-400 tabular-nums">
+                      Ø{alAirPipe.odMm} mm
+                    </div>
+                    <div
+                      className={`font-mono text-[11px] tabular-nums ${
+                        alAirPipe.ok ? 'text-slate-300' : 'text-red-400'
+                      }`}
+                    >
+                      v_khí = {Number(alAirPipe.velMs || 0).toFixed(2)} m/s (ID
+                      ≈ {Number(alAirPipe.idMm || 0).toFixed(1)} mm)
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Banner đánh giá thiết kế thực chiến */}
+            {alSubmergenceStatus === 'low' ? (
+              <div
+                role="status"
+                className="rounded-xl border border-red-500/40 bg-red-500/15 p-4 flex items-start gap-3 text-red-200 print:break-inside-avoid"
+              >
+                <AlertTriangle className="h-5 w-5 text-red-400 shrink-0 mt-0.5" />
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="text-sm font-bold tracking-tight">
+                    CẢNH BÁO TỶ LỆ NGẬP THẤP (S ={' '}
+                    {Number(alSubmergenceRatioPct || 0).toFixed(1)}% &lt; 55%)
+                  </div>
+                  <p className="text-xs sm:text-sm leading-relaxed">
+                    {alSubmergenceMessage}
+                  </p>
+                </div>
+              </div>
+            ) : alSubmergenceStatus === 'moderate' ? (
+              <div
+                role="status"
+                className="rounded-xl border border-amber-500/40 bg-amber-500/15 p-4 flex items-start gap-3 text-amber-200 print:break-inside-avoid"
+              >
+                <AlertTriangle className="h-5 w-5 text-amber-400 shrink-0 mt-0.5" />
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="text-sm font-bold tracking-tight">
+                    TỶ LỆ NGẬP TRUNG BÌNH (S ={' '}
+                    {Number(alSubmergenceRatioPct || 0).toFixed(1)}%)
+                  </div>
+                  <p className="text-xs sm:text-sm leading-relaxed">
+                    {alSubmergenceMessage} Nếu có thể, tăng H_s hoặc giảm H_l để
+                    S ≥ 65% giúp tiết kiệm lưu lượng khí máy thổi khí.
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div
+                role="status"
+                className="rounded-xl border border-emerald-500/40 bg-emerald-500/15 p-4 flex items-start gap-3 text-emerald-200 print:break-inside-avoid"
+              >
+                <CheckCircle2 className="h-5 w-5 text-emerald-400 shrink-0 mt-0.5" />
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="text-sm font-bold tracking-tight">
+                    ĐẠT CHUẨN THIẾT KẾ BƠM AIRLIFT (S ={' '}
+                    {Number(alSubmergenceRatioPct || 0).toFixed(1)}%)
+                  </div>
+                  <p className="text-xs sm:text-sm leading-relaxed">
+                    {alSubmergenceMessage} Chọn ống nâng Ø{alRiserPipe.odMm} mm
+                    (v = {Number(alRiserPipe.velMs || 0).toFixed(2)} m/s), ống
+                    cấp khí Ø{alAirPipe.odMm} mm và nguồn khí ≥{' '}
+                    {Number(alQAirM3h || 0).toFixed(2)} m³/h tại áp suất tối
+                    thiểu {Number(alPMinKpa || 0).toFixed(1)} kPa.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {/* Bảng kiểm tra thông số Airlift */}
+            <CheckTable
+              rows={[
+                {
+                  name: `Tỷ lệ ngập ống S = H_s / (H_s + H_l) (${Number(alSubmergenceM || 0).toFixed(2)} / ${Number(alTotalHeightM || 0).toFixed(2)} m)`,
+                  standard: '≥ 65% (tối ưu) · ≥ 55% (đạt)',
+                  actual: `${Number(alSubmergenceRatioPct || 0).toFixed(1)}% (C = ${Number(alCoeffC || 0).toFixed(1)})`,
+                  ok: alSubmergenceStatus !== 'low',
+                  statusText:
+                    alSubmergenceStatus === 'optimal'
+                      ? 'Tối ưu'
+                      : alSubmergenceStatus === 'moderate'
+                      ? 'Đạt (Trung bình)'
+                      : 'Ngập thấp (< 55%)',
+                },
+                {
+                  name: `Lưu lượng khí nén cấp (${alFluid.shortLabel}, K = ${Number(alFluid.kFactor || 1).toFixed(2)})`,
+                  standard: `V_a = ${Number(alAirWaterRatio || 0).toFixed(2)} m³ khí/m³ lỏng`,
+                  actual: `${Number(alQAirM3h || 0).toFixed(2)} m³/h (${Number(alQAirLmin || 0).toFixed(1)} L/phút)`,
+                  ok: alQAirM3h > 0 && alSubmergenceStatus !== 'low',
+                  statusText:
+                    alQAirM3h > 0 ? 'Định mức khí nén' : 'Chưa đủ thông số',
+                },
+                {
+                  name: 'Áp suất khí nén tối thiểu tại đầu thổi',
+                  standard: 'P_máy thổi ≥ H_s + Δh_khí',
+                  actual: `${Number(alPMinM || 0).toFixed(2)} mH₂O (${Number(alPMinKpa || 0).toFixed(1)} kPa · ${Number(alPMinBar || 0).toFixed(3)} bar)`,
+                  ok: true,
+                  statusText: 'Kiểm tra cột áp blower',
+                },
+                {
+                  name: `Ống nâng đề xuất Ø${alRiserPipe.odMm} mm (ID ≈ ${Number(alRiserPipe.idMm || 0).toFixed(1)} mm)`,
+                  standard: 'v_nước ≤ 1,20 m/s',
+                  actual: `${Number(alRiserPipe.velMs || 0).toFixed(2)} m/s`,
+                  ok: alRiserPipe.ok,
+                  statusText: alRiserPipe.ok
+                    ? 'Đạt vận tốc nâng'
+                    : 'Cần tăng cỡ ống > Ø168',
+                },
+                {
+                  name: `Ống cấp khí đề xuất Ø${alAirPipe.odMm} mm (ID ≈ ${Number(alAirPipe.idMm || 0).toFixed(1)} mm)`,
+                  standard: 'v_khí ≤ 15,0 m/s',
+                  actual: `${Number(alAirPipe.velMs || 0).toFixed(2)} m/s`,
+                  ok: alAirPipe.ok,
+                  statusText: alAirPipe.ok
+                    ? 'Đạt vận tốc khí'
+                    : 'Cần tăng cỡ ống > Ø60',
+                },
+              ]}
+            />
+
+            {/* Lưu ý thi công Airlift */}
+            <div className="rounded-xl border border-sky-500/30 bg-sky-500/15 px-4 py-3 flex items-start gap-3 text-xs sm:text-sm text-sky-200 leading-relaxed print:bg-transparent print:border-gray-400 print:text-gray-900 print:break-inside-avoid">
+              <Info className="h-4 w-4 sm:h-5 sm:w-5 text-sky-400 shrink-0 mt-0.5 print:text-gray-900" />
+              <div className="min-w-0 flex-1">
+                <span className="font-semibold">Lưu ý thi công Airlift: </span>
+                <span>
+                  Nên đặt đầu cấp khí cao hơn đáy bể 15–20 cm để tránh hút cặn
+                  rác lớn; lắp van bi/van kim chỉnh khí trên nhánh cấp khí để
+                  điều tiết lưu lượng thực tế.
+                </span>
+              </div>
+            </div>
           </section>
         </div>
       )}
