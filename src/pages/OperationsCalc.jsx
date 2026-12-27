@@ -1,15 +1,22 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
   Beaker,
+  Calendar,
   CheckCircle2,
   ClipboardList,
   Droplets,
   FlaskConical,
   Gauge,
   Info,
+  Printer,
   RefreshCw,
+  ShoppingCart,
   Sparkles,
+  Sprout,
+  X,
 } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
 import {
@@ -19,6 +26,8 @@ import {
 } from '../components/CalcPrimitives';
 import EquipmentSelector from '../components/EquipmentSelector';
 import { useProjectState } from '../hooks/useProjectState';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
+import { safeSetItem } from '../utils/storage';
 
 const OPS_EQUIPMENT_LABELS = {
   nutrient: 'Hệ thống Châm Dinh dưỡng (N, P)',
@@ -26,6 +35,7 @@ const OPS_EQUIPMENT_LABELS = {
   alkalinity: 'Hệ thống Châm Hóa chất Bù Kiềm',
   mbr_clean: 'Hệ thống Rửa màng MBR (MC/RC)',
   dosing_pump: 'Hệ thống Bơm Định lượng Hóa chất',
+  microbe_startup: 'Hệ thống Nuôi cấy Vi sinh & Khởi động',
 };
 
 const OPS_TABS = [
@@ -34,7 +44,54 @@ const OPS_TABS = [
   { id: 'alkalinity', label: 'Bù Kiềm Nitrat hóa (7,14)', icon: Droplets },
   { id: 'mbr_clean', label: 'Rửa màng MBR (MC/RC)', icon: Sparkles },
   { id: 'dosing_pump', label: 'Bơm Định lượng', icon: Gauge },
+  { id: 'microbe_startup', label: 'Nuôi cấy Vi sinh', icon: Sprout },
 ];
+
+const STARTUP_CARBON_SOURCES = {
+  molasses: {
+    id: 'molasses',
+    label: 'Mật rỉ đường (mặc định 550 g BOD/kg)',
+    shortName: 'Mật rỉ đường',
+    defaultBodGKg: 550,
+  },
+  glucose: {
+    id: 'glucose',
+    label: 'Đường Glucose / Tinh bột (700 g BOD/kg)',
+    shortName: 'Glucose công nghiệp',
+    defaultBodGKg: 700,
+  },
+  custom: {
+    id: 'custom',
+    label: 'Nguồn Carbon khác (tự nhập g/kg)',
+    shortName: 'Nguồn Carbon bổ sung',
+    defaultBodGKg: 550,
+  },
+};
+
+const STARTUP_PHASE_SPLITS = {
+  14: [
+    { stage: 1, label: 'GĐ 1: Ngày 1–3', daysCount: 3, loadFrac: 0.25, flowPctText: '20–30%' },
+    { stage: 2, label: 'GĐ 2: Ngày 4–7', daysCount: 4, loadFrac: 0.5, flowPctText: '50%' },
+    { stage: 3, label: 'GĐ 3: Ngày 8–11', daysCount: 4, loadFrac: 0.75, flowPctText: '75%' },
+    { stage: 4, label: 'GĐ 4: Ngày 12–14', daysCount: 3, loadFrac: 1.0, flowPctText: '100%' },
+  ],
+  21: [
+    { stage: 1, label: 'GĐ 1: Ngày 1–5', daysCount: 5, loadFrac: 0.25, flowPctText: '20–30%' },
+    { stage: 2, label: 'GĐ 2: Ngày 6–10', daysCount: 5, loadFrac: 0.5, flowPctText: '50%' },
+    { stage: 3, label: 'GĐ 3: Ngày 11–16', daysCount: 6, loadFrac: 0.75, flowPctText: '75%' },
+    { stage: 4, label: 'GĐ 4: Ngày 17–21', daysCount: 5, loadFrac: 1.0, flowPctText: '100%' },
+  ],
+  30: [
+    { stage: 1, label: 'GĐ 1: Ngày 1–7', daysCount: 7, loadFrac: 0.25, flowPctText: '20–30%' },
+    { stage: 2, label: 'GĐ 2: Ngày 8–15', daysCount: 8, loadFrac: 0.5, flowPctText: '50%' },
+    { stage: 3, label: 'GĐ 3: Ngày 16–23', daysCount: 8, loadFrac: 0.75, flowPctText: '75%' },
+    { stage: 4, label: 'GĐ 4: Ngày 24–30', daysCount: 7, loadFrac: 1.0, flowPctText: '100%' },
+  ],
+};
+
+function createStartupBomId() {
+  return `BOM-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
 
 const ALK_CHEMICALS = {
   nahco3: {
@@ -92,9 +149,31 @@ const ALK_CHEMICALS = {
 const ALK_CHEMICAL_LIST = Object.values(ALK_CHEMICALS);
 
 export default function OperationsCalc() {
-  const { hydraulics, bioQuality } = useAppContext();
+  const {
+    hydraulics,
+    bioQuality,
+    currentProjectId,
+    currentProject,
+    openPrintModal,
+  } = useAppContext();
   const [activeTab, setActiveTab] = useState('nutrient');
   const [mbrViewMode, setMbrViewMode] = useState('table');
+  const [startupViewMode, setStartupViewMode] = useState('table');
+  const [startupBomModalOpen, setStartupBomModalOpen] = useState(false);
+  const [startupToast, setStartupToast] = useState(null);
+
+  useBodyScrollLock(startupBomModalOpen);
+
+  useEffect(() => {
+    if (!startupBomModalOpen) return undefined;
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        setStartupBomModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [startupBomModalOpen]);
 
   // --- TAB 1: DINH DƯỠNG (BOD:N:P = 100:5:1) ---
   const [nutrient, setNutrient] = useProjectState('ops_nutrient', {
@@ -152,6 +231,36 @@ export default function OperationsCalc() {
     tankVolL: 500,
     purityPct: 100,
     pumpMaxLh: 20,
+  });
+
+  // --- TAB 6: NUÔI CẤY VI SINH & KHỞI ĐỘNG ---
+  const designQAvgM3d = Number(hydraulics?.qAvgM3d ?? hydraulics?.qDay ?? 0);
+  const initialStartupQ =
+    Number.isFinite(designQAvgM3d) && designQAvgM3d > 0
+      ? Number(designQAvgM3d.toFixed(1))
+      : 50;
+  const [startup, setStartup] = useProjectState('ops_microbe_startup', {
+    systemType: 'aerobic', // aerobic (BOD:N:P = 100:5:1) | anaerobic (COD:N:P = 350:5:1)
+    tankVolM3: 50,
+    qDesignM3d: initialStartupQ,
+    startupDays: 14, // 14 | 21 | 30
+    seedType: 'liquid_sludge', // liquid_sludge | cake_sludge | commercial_bio
+    seedMlssMgL: 8000,
+    targetMlssMgL: 2000,
+    cakeMoisturePct: 85,
+    bioInitDose: 100,
+    bioMaintDose: 20,
+    bioUnit: 'g', // g | mL
+    feedMode: 'synthetic', // synthetic | wastewater_supplement
+    fmTarget: 0.15, // kg BOD / (kg MLSS · ngày)
+    anaerobicOlrTarget: 0.3, // kg COD / (m³ · ngày)
+    inBodMgL: Number(bioQuality?.bodIn) > 0 ? Number(bioQuality.bodIn) : 250,
+    inNMgL: 10,
+    inPMgL: 1.5,
+    carbonSource: 'molasses', // molasses | glucose | custom
+    molassesBodGKg: 550,
+    pSource: 'dap', // dap | super_p
+    nSource: 'ure',
   });
 
   const qDay = hydraulics.qDay;
@@ -316,6 +425,380 @@ export default function OperationsCalc() {
       ? 'optimal'
       : 'idle';
 
+  // === CALCULATIONS: 6. NUÔI CẤY VI SINH & KHỞI ĐỘNG ===
+  const stSystem = startup.systemType === 'anaerobic' ? 'anaerobic' : 'aerobic';
+  const stIsAerobic = stSystem === 'aerobic';
+  const stOrgLabel = stIsAerobic ? 'BOD₅' : 'COD';
+  const stRatioLabel = stIsAerobic ? 'BOD:N:P = 100:5:1' : 'COD:N:P = 350:5:1';
+  const stTankVol = Math.max(0, Number(startup.tankVolM3) || 0);
+  const stQDesign = Math.max(0, Number(startup.qDesignM3d) || 0);
+  const stDays = [14, 21, 30].includes(Number(startup.startupDays))
+    ? Number(startup.startupDays)
+    : 14;
+  const stSeedType = ['liquid_sludge', 'cake_sludge', 'commercial_bio'].includes(
+    startup.seedType
+  )
+    ? startup.seedType
+    : 'liquid_sludge';
+  const stFeedMode =
+    startup.feedMode === 'wastewater_supplement'
+      ? 'wastewater_supplement'
+      : 'synthetic';
+
+  const stSeedMlss = Math.max(0, Number(startup.seedMlssMgL) || 0);
+  const stTargetMlss = Math.max(0, Number(startup.targetMlssMgL) || 0);
+  const stCakeMoisture = Math.min(
+    99.5,
+    Math.max(0, Number(startup.cakeMoisturePct) || 0)
+  );
+  const stBioInitDose = Math.max(0, Number(startup.bioInitDose) || 0);
+  const stBioMaintDose = Math.max(0, Number(startup.bioMaintDose) || 0);
+  const stBioUnit = startup.bioUnit === 'mL' ? 'mL' : 'g';
+
+  const stFmTarget = Math.max(0, Number(startup.fmTarget) || 0);
+  const stOlrTarget = Math.max(0, Number(startup.anaerobicOlrTarget) || 0);
+  const stInOrg = Math.max(0, Number(startup.inBodMgL) || 0);
+  const stInN = Math.max(0, Number(startup.inNMgL) || 0);
+  const stInP = Math.max(0, Number(startup.inPMgL) || 0);
+
+  const stCarbonSource =
+    STARTUP_CARBON_SOURCES[startup.carbonSource] ||
+    STARTUP_CARBON_SOURCES.molasses;
+  const stCarbonBodGKg = Math.max(0, Number(startup.molassesBodGKg) || 0);
+  const stPSource = startup.pSource === 'super_p' ? 'super_p' : 'dap';
+  const stPChemName =
+    stPSource === 'dap' ? 'Phân DAP (20% P, 18% N)' : 'Supe Lân (7% P)';
+  const stPChemShort = stPSource === 'dap' ? 'DAP' : 'Supe Lân';
+
+  // 1) Lượng giống vi sinh cần mua
+  const stLiquidSludgeM3 =
+    stSeedMlss > 0 ? (stTankVol * stTargetMlss) / stSeedMlss : 0;
+  const stCakeDryFraction = Math.max(0, 1 - stCakeMoisture / 100);
+  const stCakeSludgeKg =
+    stCakeDryFraction > 0
+      ? (stTankVol * stTargetMlss) / (1000 * stCakeDryFraction)
+      : 0;
+  const stBioMaintDays = Math.max(0, stDays - 1);
+  const stBioInitTotal = stTankVol * stBioInitDose;
+  const stBioMaintTotal = stTankVol * stBioMaintDose * stBioMaintDays;
+  const stBioGrandTotal = stBioInitTotal + stBioMaintTotal;
+  const stBioGrandKgOrL = stBioGrandTotal / 1000;
+  const stBioLargeUnit = stBioUnit === 'mL' ? 'Lít' : 'kg';
+
+  const stSeedSummary =
+    stSeedType === 'liquid_sludge'
+      ? {
+          valueText: `${Number(stLiquidSludgeM3 || 0).toFixed(2)} m³`,
+          subText: `Bùn lỏng ${stSeedMlss.toLocaleString('vi-VN')} mg/L → MLSS mục tiêu ${stTargetMlss.toLocaleString('vi-VN')} mg/L`,
+          bomName: `Bùn vi sinh lỏng (${stIsAerobic ? 'Hiếu khí' : 'Kỵ khí'})`,
+          bomSpecs: `Nồng độ MLSS ≈ ${stSeedMlss.toLocaleString('vi-VN')} mg/L · Cấy bể ${stTankVol} m³ đạt ${stTargetMlss.toLocaleString('vi-VN')} mg/L`,
+          bomUnit: 'm³',
+          bomQty: Number(Number(stLiquidSludgeM3 || 0).toFixed(2)),
+        }
+      : stSeedType === 'cake_sludge'
+      ? {
+          valueText: `${Number(stCakeSludgeKg || 0).toFixed(1)} kg`,
+          subText: `Bùn ép độ ẩm ${Number(stCakeMoisture || 0).toFixed(0)}% (chất khô ${(100 - Number(stCakeMoisture || 0)).toFixed(0)}%)`,
+          bomName: `Bùn vi sinh ép / bùn bánh (${stIsAerobic ? 'Hiếu khí' : 'Kỵ khí'})`,
+          bomSpecs: `Độ ẩm ${Number(stCakeMoisture || 0).toFixed(0)}% · Cấy bể ${stTankVol} m³ đạt MLSS ${stTargetMlss.toLocaleString('vi-VN')} mg/L`,
+          bomUnit: 'kg',
+          bomQty: Number(Number(stCakeSludgeKg || 0).toFixed(1)),
+        }
+      : {
+          valueText:
+            stBioGrandTotal >= 1000
+              ? `${Number(stBioGrandKgOrL || 0).toFixed(2)} ${stBioLargeUnit}`
+              : `${Number(stBioGrandTotal || 0).toFixed(0)} ${stBioUnit}`,
+          subText: `Cấy đầu: ${Number(stBioInitTotal || 0).toFixed(0)} ${stBioUnit} + Duy trì ${stBioMaintDays} ngày: ${Number(stBioMaintTotal || 0).toFixed(0)} ${stBioUnit}`,
+          bomName: `Men vi sinh công nghiệp (${stIsAerobic ? 'Hiếu khí' : 'Kỵ khí'})`,
+          bomSpecs: `Cấy ban đầu ${stBioInitDose} ${stBioUnit}/m³ + bổ sung ${stBioMaintDose} ${stBioUnit}/m³·ngày × ${stBioMaintDays} ngày (bể ${stTankVol} m³)`,
+          bomUnit: stBioGrandTotal >= 1000 ? stBioLargeUnit : stBioUnit,
+          bomQty:
+            stBioGrandTotal >= 1000
+              ? Number(Number(stBioGrandKgOrL || 0).toFixed(2))
+              : Number(Number(stBioGrandTotal || 0).toFixed(0)),
+        };
+
+  // 2) Hàm tính dinh dưỡng C-N-P theo mức tải (loadFrac: 0.25 -> 1.0)
+  const stBaseSynthOrgKg100 = stIsAerobic
+    ? ((stTankVol * stTargetMlss) / 1000) * stFmTarget
+    : stTankVol * stOlrTarget;
+
+  const calcStartupDaily = (loadFrac) => {
+    const frac = Math.max(0, Number(loadFrac) || 0);
+    const qFlowM3d = stQDesign * frac;
+    const nRatio = stIsAerobic ? 0.05 : 5 / 350;
+    const pRatio = stIsAerobic ? 0.01 : 1 / 350;
+
+    let totalOrgKg = 0;
+    let reqOrgSuppKg = 0;
+    let availNKg = 0;
+    let availPKg = 0;
+
+    if (stFeedMode === 'synthetic') {
+      totalOrgKg = stBaseSynthOrgKg100 * frac;
+      reqOrgSuppKg = totalOrgKg;
+    } else {
+      const wwOrgKg = (qFlowM3d * stInOrg) / 1000;
+      const minOrgKg = stBaseSynthOrgKg100 * frac;
+      totalOrgKg = Math.max(wwOrgKg, minOrgKg);
+      reqOrgSuppKg = Math.max(0, minOrgKg - wwOrgKg);
+      availNKg = (qFlowM3d * stInN) / 1000;
+      availPKg = (qFlowM3d * stInP) / 1000;
+    }
+
+    const molassesKgDay =
+      stCarbonBodGKg > 0 ? (reqOrgSuppKg * 1000) / stCarbonBodGKg : 0;
+    const reqNKg = totalOrgKg * nRatio;
+    const reqPKg = totalOrgKg * pRatio;
+
+    const deficitPKg = Math.max(0, reqPKg - availPKg);
+    const deficitNKg = Math.max(0, reqNKg - availNKg);
+
+    const pChemKgDay =
+      stPSource === 'dap' ? deficitPKg / 0.2 : deficitPKg / 0.07;
+    const nFromDapKg = stPSource === 'dap' ? pChemKgDay * 0.18 : 0;
+    const ureKgDay = Math.max(0, deficitNKg - nFromDapKg) / 0.46;
+
+    return {
+      qFlowM3d,
+      totalOrgKg,
+      reqOrgSuppKg,
+      molassesKgDay,
+      ureKgDay,
+      pChemKgDay,
+      nFromDapKg,
+      deficitNKg,
+      deficitPKg,
+    };
+  };
+
+  const stDaily100 = calcStartupDaily(1.0);
+  const stPhaseDefs = STARTUP_PHASE_SPLITS[stDays] || STARTUP_PHASE_SPLITS[14];
+
+  const stPhases = stPhaseDefs.map((phase) => {
+    const daily = calcStartupDaily(phase.loadFrac);
+    let controls = '';
+    let steps = '';
+
+    if (phase.stage === 1) {
+      controls = stIsAerobic
+        ? 'pH: 6,5–8,0 · DO: 2,0–3,0 mg/L · SV30: 5–10%'
+        : 'pH: 6,8–7,4 · DO < 0,2 mg/L · VFA/Alk < 0,3';
+      if (stSeedType === 'cake_sludge') {
+        steps =
+          'Đánh tan bùn ép với nước sạch qua rây lọc rác rồi cấp vào bể; sục khí/khuấy nhẹ 2–4 giờ để bùn bung bông trước khi nạp tải. Hòa tan mật rỉ + phân bón châm rải đều 2–3 lần/ngày.';
+      } else if (stSeedType === 'commercial_bio') {
+        steps =
+          'Ủ hoạt hóa men vi sinh với nước sạch + ít mật rỉ có sục khí 2–4 giờ trước khi cấy toàn bể. Châm dinh dưỡng chia đều 2–3 lần/ngày, theo dõi lớp bọt trắng mỏng hình thành.';
+      } else {
+        steps =
+          'Chứa sẵn 40–50% nước sạch trong bể rồi bơm bùn lỏng vào để tránh sốc tải. Duy trì tuần hoàn/sục khí ổn định, hòa tan mật rỉ + phân bón châm rải đều 2–3 lần/ngày.';
+      }
+    } else if (phase.stage === 2) {
+      controls = stIsAerobic
+        ? 'pH: 6,8–7,8 · DO: 2,0–3,5 mg/L · SV30: 10–15%'
+        : 'pH: 6,8–7,4 · DO < 0,2 mg/L · VFA/Alk < 0,3';
+      steps = stIsAerobic
+        ? 'Tăng lưu lượng nước thải lên 50% Q thiết kế; châm dinh dưỡng chia 2–3 ca/ngày. Quan sát bọt trắng mịn (dấu hiệu vi sinh non phát triển), đo SV30 mỗi sáng và mở bơm hồi lưu bùn RAS.'
+        : 'Nâng lưu lượng nước thải lên 50% Q thiết kế; chạy bơm tuần hoàn đáy bể đều đặn, tuyệt đối tránh lọt khí O₂. Kiểm tra độ kiềm đầu ra ≥ 1.000 mg CaCO₃/L và tỷ số VFA/Alk.';
+    } else if (phase.stage === 3) {
+      controls = stIsAerobic
+        ? 'pH: 6,8–7,8 · DO: 2,5–4,0 mg/L · SV30: 15–25%'
+        : 'pH: 6,8–7,5 · DO < 0,2 mg/L · VFA/Alk < 0,35';
+      steps = stIsAerobic
+        ? 'Tăng tải lên 75% Q thiết kế; giảm dần mật rỉ nếu tải hữu cơ nước thải đã tăng đủ. Theo dõi bông bùn chuyển màu nâu vàng, lắng nhanh, nước mặt sau lắng trong dần và bọt trắng giảm rõ.'
+        : 'Tăng tải lên 75% Q thiết kế; theo dõi lưu lượng khí Biogas tăng dần và kiểm soát vận tốc dâng nước không để cuốn trôi bùn hạt qua máng tràn.';
+    } else {
+      controls = stIsAerobic
+        ? 'pH: 7,0–7,5 · DO: 2,0–4,0 mg/L · SV30: 25–35%'
+        : 'pH: 6,8–7,5 · DO < 0,2 mg/L · VFA/Alk < 0,4';
+      steps = stIsAerobic
+        ? 'Vận hành 100% lưu lượng thiết kế; ngưng châm mồi mật rỉ khi SV30 đạt 25–35%, chỉ duy trì bổ sung Urê/Lân nếu nước thải thiếu N/P. Lấy mẫu COD/BOD/NH₄⁺ đầu ra đánh giá nghiệm thu.'
+        : 'Vận hành 100% lưu lượng thiết kế; kiểm tra hiệu suất giảm COD (65–80%) và áp suất khí Biogas ổn định. Chuyển sang quy trình vận hành thường xuyên.';
+    }
+
+    return {
+      ...phase,
+      daily,
+      controls,
+      steps,
+    };
+  });
+
+  const stTotalMolassesKg = stPhases.reduce(
+    (sum, ph) => sum + ph.daysCount * ph.daily.molassesKgDay,
+    0
+  );
+  const stTotalUreKg = stPhases.reduce(
+    (sum, ph) => sum + ph.daysCount * ph.daily.ureKgDay,
+    0
+  );
+  const stTotalPChemKg = stPhases.reduce(
+    (sum, ph) => sum + ph.daysCount * ph.daily.pChemKgDay,
+    0
+  );
+
+  // Danh sách vật tư chuẩn bị đẩy sang BOM Dự án
+  const startupBomPreviewItems = useMemo(() => {
+    const unitProcess = 'Nuôi cấy vi sinh khởi động';
+    const category = 'Hóa chất & Vi sinh khởi động';
+    const items = [];
+
+    if (stSeedSummary.bomQty > 0) {
+      items.push({
+        id: `STARTUP-SEED-${stSeedType.toUpperCase()}`,
+        code: 'NC-GIONG',
+        unitProcess,
+        category,
+        name: stSeedSummary.bomName,
+        specs: stSeedSummary.bomSpecs,
+        power: 0,
+        brand: '',
+        unit: stSeedSummary.bomUnit,
+        quantity: stSeedSummary.bomQty,
+        note: `Lộ trình khởi động ${stDays} ngày · Bể ${stTankVol} m³`,
+      });
+    }
+
+    if (stTotalMolassesKg > 0) {
+      items.push({
+        id: 'STARTUP-CARBON',
+        code: 'NC-CARBON',
+        unitProcess,
+        category,
+        name: stCarbonSource.shortName,
+        specs: `Hàm lượng hữu cơ ${stCarbonBodGKg} g ${stOrgLabel}/kg · Mức đỉnh ${Number(stDaily100.molassesKgDay || 0).toFixed(1)} kg/ngày`,
+        power: 0,
+        brand: '',
+        unit: 'kg',
+        quantity: Number(Number(stTotalMolassesKg || 0).toFixed(1)),
+        note: `Tổng nhu cầu cả đợt ${stDays} ngày nuôi cấy`,
+      });
+    }
+
+    if (stTotalUreKg > 0) {
+      items.push({
+        id: 'STARTUP-URE',
+        code: 'NC-URE',
+        unitProcess,
+        category,
+        name: 'Phân Urê công nghiệp (46% N)',
+        specs: `Đã trừ chéo lượng N từ ${stPChemShort} · Mức đỉnh ${Number(stDaily100.ureKgDay || 0).toFixed(2)} kg/ngày`,
+        power: 0,
+        brand: '',
+        unit: 'kg',
+        quantity: Number(Number(stTotalUreKg || 0).toFixed(1)),
+        note: `Tổng nhu cầu cả đợt ${stDays} ngày (${stRatioLabel})`,
+      });
+    }
+
+    if (stTotalPChemKg > 0) {
+      items.push({
+        id: `STARTUP-P-${stPSource.toUpperCase()}`,
+        code: 'NC-LAN',
+        unitProcess,
+        category,
+        name: stPChemName,
+        specs: `Cấp Photpho cho vi sinh · Mức đỉnh ${Number(stDaily100.pChemKgDay || 0).toFixed(2)} kg/ngày`,
+        power: 0,
+        brand: '',
+        unit: 'kg',
+        quantity: Number(Number(stTotalPChemKg || 0).toFixed(1)),
+        note: `Tổng nhu cầu cả đợt ${stDays} ngày (${stRatioLabel})`,
+      });
+    }
+
+    return items;
+  }, [
+    stSeedSummary,
+    stSeedType,
+    stDays,
+    stTankVol,
+    stTotalMolassesKg,
+    stCarbonSource.shortName,
+    stCarbonBodGKg,
+    stOrgLabel,
+    stDaily100.molassesKgDay,
+    stTotalUreKg,
+    stPChemShort,
+    stDaily100.ureKgDay,
+    stRatioLabel,
+    stTotalPChemKg,
+    stPSource,
+    stPChemName,
+    stDaily100.pChemKgDay,
+  ]);
+
+  const handleConfirmPushStartupBom = useCallback(() => {
+    if (startupBomPreviewItems.length === 0) {
+      setStartupBomModalOpen(false);
+      setStartupToast({
+        ok: false,
+        message: 'Chưa có vật tư nuôi cấy (khối lượng > 0) để đẩy sang BOM.',
+      });
+      return;
+    }
+
+    const bomKey = `omniEco_BOM_${currentProjectId || 'default-project'}`;
+    let existing = [];
+    try {
+      const raw = window.localStorage.getItem(bomKey);
+      const parsed = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(parsed)) existing = parsed;
+    } catch {
+      existing = [];
+    }
+
+    const merged = [...existing];
+    let addedCount = 0;
+    let updatedCount = 0;
+
+    startupBomPreviewItems.forEach((incoming) => {
+      const idx = merged.findIndex(
+        (item) =>
+          item.id === incoming.id &&
+          String(item.unitProcess || '').toLowerCase() ===
+            incoming.unitProcess.toLowerCase()
+      );
+      if (idx >= 0) {
+        merged[idx] = {
+          ...merged[idx],
+          ...incoming,
+          bomId: merged[idx].bomId || createStartupBomId(),
+        };
+        updatedCount += 1;
+      } else {
+        merged.push({
+          bomId: createStartupBomId(),
+          ...incoming,
+        });
+        addedCount += 1;
+      }
+    });
+
+    const saved = safeSetItem(bomKey, JSON.stringify(merged));
+    setStartupBomModalOpen(false);
+    if (saved) {
+      setStartupToast({
+        ok: true,
+        message: `Đã đẩy ${addedCount + updatedCount} mục vật tư vào BOM Dự án "${currentProject?.name || 'Dự án mặc định'}" (thêm mới ${addedCount}, cập nhật ${updatedCount}) dưới hạng mục "Nuôi cấy vi sinh khởi động".`,
+      });
+    } else {
+      setStartupToast({
+        ok: false,
+        message:
+          'Không thể lưu vào BOM Dự án do bộ nhớ trình duyệt đầy. Vui lòng xuất JSON dự phòng.',
+      });
+    }
+  }, [currentProjectId, currentProject?.name, startupBomPreviewItems]);
+
+  const handlePrintStartupPlan = useCallback(() => {
+    openPrintModal(
+      `Dự trù Vật tư & Lộ trình Nuôi cấy Vi sinh (${stDays} ngày)`
+    );
+  }, [openPrintModal, stDays]);
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -326,8 +809,8 @@ export default function OperationsCalc() {
           </h1>
           <p className="text-sm text-slate-400 max-w-2xl">
             Tra cứu nhanh định lượng Ure/DAP/H₃PO₄, Mật rỉ/Acid Acetic, Hóa chất
-            bù kiềm (NaHCO₃/Na₂CO₃/NaOH/Vôi) và bảng pha chế lít dung dịch rửa
-            màng MBR (MC/RC) ngay tại hiện trường.
+            bù kiềm (NaHCO₃/Na₂CO₃/NaOH/Vôi), rửa màng MBR (MC/RC), bơm định
+            lượng và lộ trình nuôi cấy vi sinh khởi động.
           </p>
         </div>
 
@@ -1554,6 +2037,875 @@ export default function OperationsCalc() {
           </section>
         </div>
       )}
+
+      {/* TAB 6: NUÔI CẤY VI SINH & KHỞI ĐỘNG */}
+      {activeTab === 'microbe_startup' && (
+        <div className="space-y-6">
+          {/* Inline Toast sau khi đẩy BOM */}
+          {startupToast && (
+            <div
+              role="status"
+              className={`no-print print:hidden rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm ${
+                startupToast.ok
+                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
+                  : 'border-red-500/40 bg-red-500/15 text-red-200'
+              }`}
+            >
+              <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                {startupToast.ok ? (
+                  <CheckCircle2 className="h-4 w-4 sm:h-5 sm:w-5 text-emerald-400 shrink-0 mt-0.5" />
+                ) : (
+                  <AlertTriangle className="h-4 w-4 sm:h-5 sm:w-5 text-red-400 shrink-0 mt-0.5" />
+                )}
+                <span>{startupToast.message}</span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {startupToast.ok && (
+                  <Link
+                    to="/mua-sam"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 !text-white text-xs font-semibold transition-colors"
+                  >
+                    Mở BOM Dự án →
+                  </Link>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setStartupToast(null)}
+                  aria-label="Đóng thông báo"
+                  className="p-1.5 rounded-lg hover:bg-slate-800/60 text-slate-300 cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* PHẦN NHẬP THÔNG SỐ NUÔI CẤY */}
+          <section className="rounded-xl bg-slate-800 border border-slate-700/80 p-5 sm:p-6 space-y-5 print:bg-transparent print:border print:border-gray-300 print:shadow-none print:text-gray-900">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-700/70">
+              <div>
+                <h2 className="text-lg font-semibold text-slate-100">
+                  1. Thông số Bể Sinh học, Nguồn Giống &amp; Chế độ Nuôi cấy
+                </h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Thiết lập thông số bể, giống vi sinh và dinh dưỡng ({stRatioLabel}) để lập dự trù vật tư và lộ trình khởi động {stDays} ngày.
+                </p>
+              </div>
+              <div className="no-print print:hidden flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStartup((p) => ({
+                      ...p,
+                      qDesignM3d:
+                        designQAvgM3d > 0
+                          ? Number(designQAvgM3d.toFixed(1))
+                          : p.qDesignM3d,
+                      inBodMgL:
+                        Number(bioQuality?.bodIn) > 0
+                          ? Number(bioQuality.bodIn)
+                          : p.inBodMgL,
+                    }));
+                  }}
+                  disabled={designQAvgM3d <= 0}
+                  title="Đồng bộ Q thiết kế và BOD vào từ cấu hình dự án"
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/20 border border-emerald-500/35 text-xs font-semibold text-emerald-400 disabled:opacity-40 transition-colors cursor-pointer"
+                >
+                  <RefreshCw className="h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    Đồng bộ thiết kế ({Number(designQAvgM3d || 0).toFixed(0)} m³/ng)
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handlePrintStartupPlan}
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 transition-colors cursor-pointer"
+                >
+                  <Printer className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                  <span>In Lộ trình A4</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Nhóm 1A: Hệ thống, Bể, Lưu lượng, Thời gian khởi động */}
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+              <div>
+                <label
+                  htmlFor="st-system"
+                  className="block text-sm font-medium text-slate-200 mb-2"
+                >
+                  Loại hệ thống sinh học
+                </label>
+                <select
+                  id="st-system"
+                  value={stSystem}
+                  onChange={(e) =>
+                    setStartup((p) => ({ ...p, systemType: e.target.value }))
+                  }
+                  className="w-full min-h-[44px] rounded-lg bg-slate-900 border border-slate-700 px-3.5 py-2 text-sm text-slate-100 focus:outline-none focus:border-emerald-500"
+                >
+                  <option value="aerobic">
+                    Hiếu khí (Aerotank/SBR/MBBR/MBR — 100:5:1)
+                  </option>
+                  <option value="anaerobic">
+                    Kỵ khí UASB (COD:N:P = 350:5:1)
+                  </option>
+                </select>
+                <p className="mt-1.5 text-xs text-slate-400">
+                  Tỷ lệ dinh dưỡng chuẩn: {stRatioLabel}
+                </p>
+              </div>
+
+              <NumberField
+                id="st-tankvol"
+                label="Thể tích bể sinh học nuôi cấy"
+                unit="m³"
+                value={startup.tankVolM3}
+                min={1}
+                max={50000}
+                step={5}
+                onChange={(v) => setStartup((p) => ({ ...p, tankVolM3: v }))}
+                helperText="Tổng thể tích hữu ích ngăn bể cần nuôi cấy"
+              />
+
+              <NumberField
+                id="st-qdesign"
+                label="Lưu lượng nước thải thiết kế"
+                unit="m³/ngày"
+                value={startup.qDesignM3d}
+                min={0}
+                max={100000}
+                step={5}
+                onChange={(v) => setStartup((p) => ({ ...p, qDesignM3d: v }))}
+                helperText="Dùng để tính tải nạp từng giai đoạn (25% → 100%)"
+              />
+
+              <div>
+                <span className="block text-sm font-medium text-slate-200 mb-2">
+                  Thời gian lộ trình khởi động
+                </span>
+                <div className="grid grid-cols-3 gap-2">
+                  {[14, 21, 30].map((days) => {
+                    const selected = stDays === days;
+                    return (
+                      <button
+                        key={days}
+                        type="button"
+                        onClick={() =>
+                          setStartup((p) => ({ ...p, startupDays: days }))
+                        }
+                        className={`min-h-[44px] rounded-lg border text-sm font-semibold font-mono transition-colors cursor-pointer ${
+                          selected
+                            ? 'bg-emerald-500 border-emerald-400 text-slate-950'
+                            : 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-700'
+                        }`}
+                      >
+                        {days} ngày
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="mt-1.5 text-xs text-slate-400">
+                  Tự động chia 4 giai đoạn tăng tải &amp; tổng hợp hóa chất
+                </p>
+              </div>
+            </div>
+
+            {/* Nhóm 1B: Nguồn giống vi sinh */}
+            <div className="pt-2 border-t border-slate-700/60 space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+                <div>
+                  <label
+                    htmlFor="st-seedtype"
+                    className="block text-sm font-medium text-slate-200 mb-2"
+                  >
+                    Nguồn giống vi sinh cấy ban đầu
+                  </label>
+                  <select
+                    id="st-seedtype"
+                    value={stSeedType}
+                    onChange={(e) =>
+                      setStartup((p) => ({ ...p, seedType: e.target.value }))
+                    }
+                    className="w-full min-h-[44px] rounded-lg bg-slate-900 border border-slate-700 px-3.5 py-2 text-sm text-slate-100 focus:outline-none focus:border-emerald-500"
+                  >
+                    <option value="liquid_sludge">
+                      Bùn vi sinh lỏng (xe bồn / trạm khác)
+                    </option>
+                    <option value="cake_sludge">
+                      Bùn vi sinh ép / bùn bánh (máy ép bùn)
+                    </option>
+                    <option value="commercial_bio">
+                      Men vi sinh công nghiệp (bột / lỏng)
+                    </option>
+                  </select>
+                </div>
+
+                {stSeedType === 'liquid_sludge' && (
+                  <>
+                    <NumberField
+                      id="st-seed-mlss"
+                      label="Nồng độ MLSS bùn giống"
+                      unit="mg/L"
+                      value={startup.seedMlssMgL}
+                      min={1000}
+                      max={30000}
+                      step={500}
+                      onChange={(v) =>
+                        setStartup((p) => ({ ...p, seedMlssMgL: v }))
+                      }
+                      helperText="Thường 6.000 – 12.000 mg/L (bùn lắng/nén)"
+                    />
+                    <NumberField
+                      id="st-target-mlss"
+                      label="MLSS mục tiêu sau cấy"
+                      unit="mg/L"
+                      value={startup.targetMlssMgL}
+                      min={500}
+                      max={15000}
+                      step={250}
+                      onChange={(v) =>
+                        setStartup((p) => ({ ...p, targetMlssMgL: v }))
+                      }
+                      helperText="Khởi động hiếu khí thường 1.500 – 2.500 mg/L"
+                    />
+                  </>
+                )}
+
+                {stSeedType === 'cake_sludge' && (
+                  <>
+                    <NumberField
+                      id="st-cake-moist"
+                      label="Độ ẩm bùn ép / bùn bánh"
+                      unit="%"
+                      value={startup.cakeMoisturePct}
+                      min={50}
+                      max={95}
+                      step={1}
+                      onChange={(v) =>
+                        setStartup((p) => ({ ...p, cakeMoisturePct: v }))
+                      }
+                      helperText="Bùn ép khung bản / băng tải thường 80 – 88%"
+                    />
+                    <NumberField
+                      id="st-target-mlss-cake"
+                      label="MLSS mục tiêu sau cấy"
+                      unit="mg/L"
+                      value={startup.targetMlssMgL}
+                      min={500}
+                      max={15000}
+                      step={250}
+                      onChange={(v) =>
+                        setStartup((p) => ({ ...p, targetMlssMgL: v }))
+                      }
+                      helperText="Lượng chất khô cần thiết để đạt MLSS ban đầu"
+                    />
+                  </>
+                )}
+
+                {stSeedType === 'commercial_bio' && (
+                  <>
+                    <div>
+                      <label
+                        htmlFor="st-biounit"
+                        className="block text-sm font-medium text-slate-200 mb-2"
+                      >
+                        Dạng men vi sinh (Đơn vị)
+                      </label>
+                      <select
+                        id="st-biounit"
+                        value={stBioUnit}
+                        onChange={(e) =>
+                          setStartup((p) => ({ ...p, bioUnit: e.target.value }))
+                        }
+                        className="w-full min-h-[44px] rounded-lg bg-slate-900 border border-slate-700 px-3.5 py-2 text-sm text-slate-100 focus:outline-none focus:border-emerald-500"
+                      >
+                        <option value="g">Men bột (g / m³ bể)</option>
+                        <option value="mL">Men lỏng (mL / m³ bể)</option>
+                      </select>
+                    </div>
+                    <NumberField
+                      id="st-bio-init"
+                      label="Liều cấy ban đầu (Ngày 1)"
+                      unit={`${stBioUnit}/m³`}
+                      value={startup.bioInitDose}
+                      min={1}
+                      max={2000}
+                      step={10}
+                      onChange={(v) =>
+                        setStartup((p) => ({ ...p, bioInitDose: v }))
+                      }
+                      helperText="Theo hướng dẫn NSX (thường 50 – 150)"
+                    />
+                    <NumberField
+                      id="st-bio-maint"
+                      label="Liều bổ sung duy trì / ngày"
+                      unit={`${stBioUnit}/m³`}
+                      value={startup.bioMaintDose}
+                      min={0}
+                      max={500}
+                      step={5}
+                      onChange={(v) =>
+                        setStartup((p) => ({ ...p, bioMaintDose: v }))
+                      }
+                      helperText={`Bổ sung trong ${stBioMaintDays} ngày tiếp theo`}
+                    />
+                  </>
+                )}
+              </div>
+            </div>
+
+            {/* Nhóm 1C: Chế độ cấp dinh dưỡng & Hóa chất C - N - P */}
+            <div className="pt-2 border-t border-slate-700/60 space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+                <div>
+                  <label
+                    htmlFor="st-feedmode"
+                    className="block text-sm font-medium text-slate-200 mb-2"
+                  >
+                    Chế độ cấp dinh dưỡng
+                  </label>
+                  <select
+                    id="st-feedmode"
+                    value={stFeedMode}
+                    onChange={(e) =>
+                      setStartup((p) => ({ ...p, feedMode: e.target.value }))
+                    }
+                    className="w-full min-h-[44px] rounded-lg bg-slate-900 border border-slate-700 px-3.5 py-2 text-sm text-slate-100 focus:outline-none focus:border-emerald-500"
+                  >
+                    <option value="synthetic">
+                      Nuôi mồi (Mật rỉ + Phân bón theo tải F/M)
+                    </option>
+                    <option value="wastewater_supplement">
+                      Nước thải thực tế + Bổ sung C/N/P thiếu hụt
+                    </option>
+                  </select>
+                </div>
+
+                {stIsAerobic ? (
+                  <NumberField
+                    id="st-fm"
+                    label="Tải trọng mồi F/M (100%)"
+                    unit="kg/kg·ng"
+                    value={startup.fmTarget}
+                    min={0.02}
+                    max={0.6}
+                    step={0.05}
+                    onChange={(v) => setStartup((p) => ({ ...p, fmTarget: v }))}
+                    helperText="Gợi ý khởi động: 0,10 – 0,20 kg BOD/kg MLSS·ngày"
+                  />
+                ) : (
+                  <NumberField
+                    id="st-olr"
+                    label="Tải trọng hữu cơ OLR (100%)"
+                    unit="kg COD/m³·ng"
+                    value={startup.anaerobicOlrTarget}
+                    min={0.1}
+                    max={5.0}
+                    step={0.1}
+                    onChange={(v) =>
+                      setStartup((p) => ({ ...p, anaerobicOlrTarget: v }))
+                    }
+                    helperText="Gợi ý khởi động UASB: 0,2 – 0,5 kg COD/m³·ngày"
+                  />
+                )}
+
+                {stSeedType === 'commercial_bio' && stIsAerobic && (
+                  <NumberField
+                    id="st-target-mlss-bio"
+                    label="MLSS giả định tính tải mồi"
+                    unit="mg/L"
+                    value={startup.targetMlssMgL}
+                    min={500}
+                    max={10000}
+                    step={250}
+                    onChange={(v) =>
+                      setStartup((p) => ({ ...p, targetMlssMgL: v }))
+                    }
+                    helperText="Dùng để quy đổi lượng BOD mồi theo F/M"
+                  />
+                )}
+
+                <div>
+                  <label
+                    htmlFor="st-carbonsrc"
+                    className="block text-sm font-medium text-slate-200 mb-2"
+                  >
+                    Nguồn Carbon bổ sung
+                  </label>
+                  <select
+                    id="st-carbonsrc"
+                    value={stCarbonSource.id}
+                    onChange={(e) => {
+                      const next =
+                        STARTUP_CARBON_SOURCES[e.target.value] ||
+                        STARTUP_CARBON_SOURCES.molasses;
+                      setStartup((p) => ({
+                        ...p,
+                        carbonSource: next.id,
+                        molassesBodGKg:
+                          next.id === 'custom'
+                            ? p.molassesBodGKg
+                            : next.defaultBodGKg,
+                      }));
+                    }}
+                    className="w-full min-h-[44px] rounded-lg bg-slate-900 border border-slate-700 px-3.5 py-2 text-sm text-slate-100 focus:outline-none focus:border-emerald-500"
+                  >
+                    {Object.values(STARTUP_CARBON_SOURCES).map((src) => (
+                      <option key={src.id} value={src.id}>
+                        {src.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <NumberField
+                  id="st-carbon-val"
+                  label={`Hàm lượng ${stOrgLabel} nguồn Carbon`}
+                  unit={`g ${stOrgLabel}/kg`}
+                  value={startup.molassesBodGKg}
+                  min={50}
+                  max={1500}
+                  step={50}
+                  onChange={(v) =>
+                    setStartup((p) => ({ ...p, molassesBodGKg: v }))
+                  }
+                  helperText="Mật rỉ ~550 g BOD/kg (~750–800 g COD/kg); Glucose ~700"
+                />
+
+                <div>
+                  <label
+                    htmlFor="st-psrc"
+                    className="block text-sm font-medium text-slate-200 mb-2"
+                  >
+                    Nguồn Lân (P) — Đạm dùng Urê 46%N
+                  </label>
+                  <select
+                    id="st-psrc"
+                    value={stPSource}
+                    onChange={(e) =>
+                      setStartup((p) => ({ ...p, pSource: e.target.value }))
+                    }
+                    className="w-full min-h-[44px] rounded-lg bg-slate-900 border border-slate-700 px-3.5 py-2 text-sm text-slate-100 focus:outline-none focus:border-emerald-500"
+                  >
+                    <option value="dap">
+                      Phân DAP (20% P + 18% N — tự trừ chéo Đạm)
+                    </option>
+                    <option value="super_p">
+                      Supe Lân (7% P, 0% N)
+                    </option>
+                  </select>
+                </div>
+
+                {stFeedMode === 'wastewater_supplement' && (
+                  <>
+                    <NumberField
+                      id="st-in-org"
+                      label={`${stOrgLabel} nước thải đầu vào`}
+                      unit="mg/L"
+                      value={startup.inBodMgL}
+                      min={0}
+                      max={10000}
+                      step={20}
+                      onChange={(v) =>
+                        setStartup((p) => ({ ...p, inBodMgL: v }))
+                      }
+                      helperText="Nếu thấp hơn tải mồi sẽ tự tính bù Carbon"
+                    />
+                    <NumberField
+                      id="st-in-n"
+                      label="Nitơ tổng sẵn có (N_vào)"
+                      unit="mg/L"
+                      value={startup.inNMgL}
+                      min={0}
+                      max={500}
+                      step={1}
+                      onChange={(v) => setStartup((p) => ({ ...p, inNMgL: v }))}
+                    />
+                    <NumberField
+                      id="st-in-p"
+                      label="Photpho sẵn có (P_vào)"
+                      unit="mg/L"
+                      value={startup.inPMgL}
+                      min={0}
+                      max={100}
+                      step={0.5}
+                      onChange={(v) => setStartup((p) => ({ ...p, inPMgL: v }))}
+                    />
+                  </>
+                )}
+              </div>
+            </div>
+          </section>
+
+          {/* KHỐI 1: TỔNG HỢP VẬT TƯ KHỞI ĐỘNG (CẦN CHUẨN BỊ MUA) */}
+          <section className="rounded-xl bg-slate-800 border border-slate-700/80 p-5 sm:p-6 space-y-5 print:bg-transparent print:border print:border-gray-300 print:shadow-none print:text-gray-900 print:break-inside-avoid">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-700/70">
+              <div>
+                <h2 className="text-lg font-semibold text-slate-100">
+                  2. Dự trù Vật tư Nuôi cấy Khởi động (Cả đợt {stDays} ngày)
+                </h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Tổng hợp khối lượng giống vi sinh và dinh dưỡng C–N–P cộng dồn
+                  theo đúng 4 giai đoạn tăng tải để chủ đầu tư đặt mua một lần.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStartupBomModalOpen(true)}
+                disabled={startupBomPreviewItems.length === 0}
+                className="no-print print:hidden inline-flex items-center gap-2 min-h-[42px] px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 !text-white text-xs sm:text-sm font-semibold shadow-sm transition-colors cursor-pointer shrink-0"
+              >
+                <ShoppingCart className="h-4 w-4 shrink-0" />
+                <span>Đẩy vật tư nuôi cấy sang BOM Dự án</span>
+              </button>
+            </div>
+
+            {/* 4 Thẻ KPI Vật tư */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+              <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/40 p-4 space-y-1.5 print:bg-transparent print:border-gray-400 print:break-inside-avoid">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-emerald-400">
+                    Giống vi sinh cần mua
+                  </span>
+                  <Sprout className="h-4 w-4 text-emerald-400 shrink-0" />
+                </div>
+                <div className="font-mono text-2xl font-extrabold text-emerald-400 tabular-nums">
+                  {stSeedSummary.valueText}
+                </div>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  {stSeedSummary.subText}
+                </p>
+              </div>
+
+              <div className="rounded-xl bg-amber-500/10 border border-amber-500/40 p-4 space-y-1.5 print:bg-transparent print:border-gray-400 print:break-inside-avoid">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-amber-400">
+                    Tổng {stCarbonSource.shortName}
+                  </span>
+                  <Beaker className="h-4 w-4 text-amber-400 shrink-0" />
+                </div>
+                <div className="font-mono text-2xl font-extrabold text-amber-300 tabular-nums">
+                  {Number(stTotalMolassesKg || 0).toFixed(1)}{' '}
+                  <span className="text-sm font-semibold">kg</span>
+                </div>
+                <p className="text-xs text-slate-400 font-mono tabular-nums">
+                  Mức 100% tải: {Number(stDaily100.molassesKgDay || 0).toFixed(1)}{' '}
+                  kg/ngày ({Number(stDaily100.reqOrgSuppKg || 0).toFixed(1)} kg{' '}
+                  {stOrgLabel} bù)
+                </p>
+              </div>
+
+              <div className="rounded-xl bg-sky-500/10 border border-sky-500/30 p-4 space-y-1.5 print:bg-transparent print:border-gray-400 print:break-inside-avoid">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-sky-400">
+                    Tổng Phân Urê (46% N)
+                  </span>
+                  <FlaskConical className="h-4 w-4 text-sky-400 shrink-0" />
+                </div>
+                <div className="font-mono text-2xl font-extrabold text-sky-300 tabular-nums">
+                  {Number(stTotalUreKg || 0).toFixed(1)}{' '}
+                  <span className="text-sm font-semibold">kg</span>
+                </div>
+                <p className="text-xs text-slate-400 font-mono tabular-nums">
+                  Mức 100% tải: {Number(stDaily100.ureKgDay || 0).toFixed(2)}{' '}
+                  kg/ngày
+                  {stPSource === 'dap'
+                    ? ` (đã trừ ${Number(stDaily100.nFromDapKg || 0).toFixed(2)} kg N từ DAP)`
+                    : ''}
+                </p>
+              </div>
+
+              <div className="rounded-xl bg-slate-900/60 border border-slate-700/70 p-4 space-y-1.5 print:bg-transparent print:border-gray-400 print:break-inside-avoid">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                    Tổng {stPChemShort} cả đợt
+                  </span>
+                  <Droplets className="h-4 w-4 text-emerald-400 shrink-0" />
+                </div>
+                <div className="font-mono text-2xl font-extrabold text-slate-100 tabular-nums">
+                  {Number(stTotalPChemKg || 0).toFixed(1)}{' '}
+                  <span className="text-sm font-semibold text-slate-300">kg</span>
+                </div>
+                <p className="text-xs text-slate-400 font-mono tabular-nums">
+                  Mức 100% tải: {Number(stDaily100.pChemKgDay || 0).toFixed(2)}{' '}
+                  kg/ngày ({stPSource === 'dap' ? '20% P, 18% N' : '7% P'})
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-sky-500/30 bg-sky-500/15 px-4 py-3 flex items-start gap-3 text-xs sm:text-sm text-sky-200 leading-relaxed print:bg-transparent print:border-gray-400 print:text-gray-900 print:break-inside-avoid">
+              <Info className="h-4 w-4 sm:h-5 sm:w-5 text-sky-400 shrink-0 mt-0.5 print:text-gray-900" />
+              <div className="min-w-0 flex-1">
+                <span className="font-semibold">Tóm tắt cơ sở tính: </span>
+                <span>
+                  Hệ thống {stIsAerobic ? 'Hiếu khí' : 'Kỵ khí UASB'} ({stRatioLabel}) · Bể{' '}
+                  {Number(stTankVol || 0).toLocaleString('vi-VN')} m³ · Q thiết kế{' '}
+                  {Number(stQDesign || 0).toLocaleString('vi-VN')} m³/ngày · Tải hữu cơ đỉnh{' '}
+                  {Number(stDaily100.totalOrgKg || 0).toFixed(1)} kg {stOrgLabel}/ngày.
+                  {stFeedMode === 'wastewater_supplement'
+                    ? ` Đang trừ sẵn dinh dưỡng nước thải đầu vào (${stOrgLabel} ${stInOrg}, N ${stInN}, P ${stInP} mg/L).`
+                    : ' Đang tính theo chế độ nuôi mồi hoàn toàn bằng Carbon & phân bón.'}
+                </span>
+              </div>
+            </div>
+          </section>
+
+          {/* KHỐI 2: BẢNG LỘ TRÌNH & CÁCH THỨC NUÔI CẤY TỪNG GIAI ĐOẠN */}
+          <section className="rounded-xl bg-slate-800 border border-slate-700/80 p-5 sm:p-6 space-y-4 print:bg-transparent print:border print:border-gray-300 print:shadow-none print:text-gray-900">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Calendar className="h-5 w-5 text-emerald-500 shrink-0" />
+                <div>
+                  <h2 className="text-lg font-semibold text-slate-100">
+                    3. Lộ trình &amp; Hướng dẫn Nuôi cấy Vi sinh ({stDays} ngày — 4 Giai đoạn)
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Tăng tải từng bước 20–30% → 50% → 75% → 100%, in khổ A4 dán tại nhà điều hành cho công nhân thực hiện.
+                  </p>
+                </div>
+              </div>
+              <ViewModeToggle
+                viewMode={startupViewMode}
+                setViewMode={setStartupViewMode}
+              />
+            </div>
+
+            {/* Bảng Lộ trình (Luôn hiện khi in A4 kể cả đang chọn dạng Thẻ trên màn hình) */}
+            <div
+              className={`${
+                startupViewMode === 'table' ? 'block' : 'hidden print:block'
+              } overflow-x-auto w-full rounded-lg border border-slate-700/80 print:overflow-visible print:border-gray-300`}
+            >
+              <table className="w-full min-w-[820px] text-left border-collapse text-sm print:min-w-0 print:w-full print:text-xs print:text-gray-900">
+                <thead>
+                  <tr className="bg-slate-900/90 text-xs font-medium text-slate-400 border-b border-slate-700/80">
+                    <th className="py-3 px-3.5 w-[13%]">Giai đoạn</th>
+                    <th className="py-3 px-3.5 w-[13%]">Lưu lượng nạp</th>
+                    <th className="py-3 px-3.5 w-[20%]">
+                      Dinh dưỡng / ngày (kg)
+                    </th>
+                    <th className="py-3 px-3.5 w-[18%]">Thông số kiểm soát</th>
+                    <th className="py-3 px-3.5 w-[36%]">
+                      Cách thức &amp; Thao tác thực hiện
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-700/60">
+                  {stPhases.map((ph) => (
+                    <tr
+                      key={ph.stage}
+                      className="hover:bg-slate-900/40 align-top print:break-inside-avoid"
+                    >
+                      <td className="py-3 px-3.5">
+                        <div className="font-semibold text-slate-100">
+                          {ph.label}
+                        </div>
+                        <div className="text-xs text-slate-400 mt-0.5 font-mono">
+                          ({ph.daysCount} ngày)
+                        </div>
+                      </td>
+                      <td className="py-3 px-3.5 font-mono tabular-nums">
+                        <div className="font-semibold text-emerald-400">
+                          {ph.flowPctText} Q
+                        </div>
+                        <div className="text-xs text-slate-300 mt-0.5">
+                          ≈ {Number(ph.daily.qFlowM3d || 0).toFixed(1)} m³/ngày
+                        </div>
+                      </td>
+                      <td className="py-3 px-3.5 font-mono text-xs tabular-nums space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-slate-400">
+                            {stCarbonSource.shortName}:
+                          </span>
+                          <span className="font-semibold text-amber-300">
+                            {Number(ph.daily.molassesKgDay || 0).toFixed(1)} kg/ng
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-slate-400">Urê (46%N):</span>
+                          <span className="font-semibold text-sky-300">
+                            {Number(ph.daily.ureKgDay || 0).toFixed(2)} kg/ng
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-slate-400">{stPChemShort}:</span>
+                          <span className="font-semibold text-emerald-400">
+                            {Number(ph.daily.pChemKgDay || 0).toFixed(2)} kg/ng
+                          </span>
+                        </div>
+                      </td>
+                      <td className="py-3 px-3.5 text-xs text-slate-200 leading-relaxed">
+                        {ph.controls}
+                      </td>
+                      <td className="py-3 px-3.5 text-xs text-slate-300 leading-relaxed">
+                        {ph.steps}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Chế độ hiển thị Thẻ trên màn hình (ẩn khi in để luôn dùng bảng A4 chuẩn) */}
+            {startupViewMode === 'grid' && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 print:hidden">
+                {stPhases.map((ph) => (
+                  <div
+                    key={ph.stage}
+                    className="bg-slate-900/60 p-4 rounded-xl border border-slate-700/80 space-y-3"
+                  >
+                    <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-700/70">
+                      <div>
+                        <h3 className="text-sm font-bold text-slate-100">
+                          {ph.label}
+                        </h3>
+                        <span className="text-xs text-slate-400 font-mono">
+                          Thời lượng: {ph.daysCount} ngày
+                        </span>
+                      </div>
+                      <span className="px-2.5 py-1 rounded-md bg-emerald-500/15 border border-emerald-500/40 font-mono text-xs font-bold text-emerald-400 tabular-nums">
+                        {ph.flowPctText} ({Number(ph.daily.qFlowM3d || 0).toFixed(1)} m³/ng)
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2 text-center">
+                      <div className="rounded-lg bg-slate-800/80 border border-slate-700/70 p-2">
+                        <div className="text-[11px] text-slate-400 truncate">
+                          {stCarbonSource.shortName}
+                        </div>
+                        <div className="font-mono text-xs font-bold text-amber-300 tabular-nums mt-0.5">
+                          {Number(ph.daily.molassesKgDay || 0).toFixed(1)} kg/ng
+                        </div>
+                      </div>
+                      <div className="rounded-lg bg-slate-800/80 border border-slate-700/70 p-2">
+                        <div className="text-[11px] text-slate-400">Urê</div>
+                        <div className="font-mono text-xs font-bold text-sky-300 tabular-nums mt-0.5">
+                          {Number(ph.daily.ureKgDay || 0).toFixed(2)} kg/ng
+                        </div>
+                      </div>
+                      <div className="rounded-lg bg-slate-800/80 border border-slate-700/70 p-2">
+                        <div className="text-[11px] text-slate-400">
+                          {stPChemShort}
+                        </div>
+                        <div className="font-mono text-xs font-bold text-emerald-400 tabular-nums mt-0.5">
+                          {Number(ph.daily.pChemKgDay || 0).toFixed(2)} kg/ng
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="rounded-lg bg-slate-800/60 border border-slate-700/60 px-3 py-2 text-xs text-slate-200">
+                      <span className="font-semibold text-emerald-400">
+                        Kiểm soát:{' '}
+                      </span>
+                      {ph.controls}
+                    </div>
+
+                    <p className="text-xs text-slate-300 leading-relaxed">
+                      <span className="font-semibold text-slate-100">
+                        Thao tác:{' '}
+                      </span>
+                      {ph.steps}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* MODAL XÁC NHẬN ĐẨY VẬT TƯ NUÔI CẤY SANG BOM DỰ ÁN */}
+      {startupBomModalOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="startup-bom-modal-title"
+            onClick={() => setStartupBomModalOpen(false)}
+            className="no-print print:hidden fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/60 backdrop-blur-sm"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full sm:max-w-lg max-h-[88dvh] sm:max-h-[90dvh] flex flex-col bg-slate-900 border border-slate-700 rounded-t-2xl sm:rounded-xl shadow-2xl overflow-hidden"
+            >
+              <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3.5 sm:py-4 border-b border-slate-800 shrink-0">
+                <h2
+                  id="startup-bom-modal-title"
+                  className="text-base font-bold text-slate-100 flex items-center gap-2"
+                >
+                  <ShoppingCart className="h-5 w-5 text-emerald-400 shrink-0" />
+                  <span>Xác nhận Đẩy vật tư Nuôi cấy sang BOM</span>
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setStartupBomModalOpen(false)}
+                  aria-label="Đóng hộp thoại"
+                  className="cursor-pointer p-1.5 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-4">
+                <p className="text-sm text-slate-300 leading-relaxed">
+                  Hệ thống sẽ đồng bộ{' '}
+                  <strong className="text-emerald-400">
+                    {startupBomPreviewItems.length} hạng mục vật tư
+                  </strong>{' '}
+                  vào <strong>Danh mục Mua sắm (BOM)</strong> của dự án{' '}
+                  <strong className="text-slate-100">
+                    &ldquo;{currentProject?.name || 'Dự án mặc định'}&rdquo;
+                  </strong>{' '}
+                  dưới hạng mục{' '}
+                  <strong className="text-emerald-400">
+                    &ldquo;Nuôi cấy vi sinh khởi động&rdquo;
+                  </strong>
+                  :
+                </p>
+
+                <div className="rounded-lg border border-slate-700/80 divide-y divide-slate-800 overflow-hidden">
+                  {startupBomPreviewItems.map((item) => (
+                    <div
+                      key={item.id}
+                      className="px-3.5 py-2.5 bg-slate-800/60 flex items-start justify-between gap-3 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-semibold text-slate-100">
+                          {item.name}
+                        </div>
+                        <div className="text-slate-400 mt-0.5">{item.specs}</div>
+                      </div>
+                      <span className="font-mono font-bold text-emerald-400 whitespace-nowrap shrink-0 tabular-nums">
+                        {item.quantity} {item.unit}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="sticky bottom-0 z-20 flex items-center justify-end gap-2.5 bg-slate-900/90 backdrop-blur border-t border-slate-800 px-4 py-3 sm:px-5 sm:py-3.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setStartupBomModalOpen(false)}
+                  className="cursor-pointer min-h-[42px] px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sm font-medium text-slate-200 transition-colors"
+                >
+                  Hủy bỏ
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmPushStartupBom}
+                  className="cursor-pointer inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 !text-white text-sm font-semibold transition-colors"
+                >
+                  <ShoppingCart className="h-4 w-4 shrink-0" />
+                  <span>Xác nhận đẩy vào BOM</span>
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
 
       <EquipmentSelector
         key={`omnieco_equipments_operations_${activeTab}`}
