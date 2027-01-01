@@ -8,6 +8,7 @@ import {
   GitCommitHorizontal,
   Info,
   RotateCcw,
+  Waves,
   Wind,
   Wrench,
 } from 'lucide-react';
@@ -25,7 +26,8 @@ const MEP_EQUIPMENT_LABELS = {
   pipe: 'Tuyến Ống thủy lực',
   pump: 'Trạm Bơm công nghệ',
   hopper: 'Phễu thu bùn Inox',
-  eductor: 'Bộ trộn tĩnh & Eductor',
+  static_mixer: 'Bộ trộn tĩnh (Static Mixer)',
+  eductor: 'Vòi khuấy Eductor',
   airlift: 'Hệ thống Bơm Airlift',
 };
 
@@ -33,7 +35,8 @@ const MEP_TABS = [
   { id: 'pipe', label: 'Ống thủy lực', icon: GitCommitHorizontal },
   { id: 'pump', label: 'Bơm công nghệ', icon: Gauge },
   { id: 'hopper', label: 'Phễu thu bùn Inox', icon: Box },
-  { id: 'eductor', label: 'Bộ trộn tĩnh & Eductor', icon: Cpu },
+  { id: 'static_mixer', label: 'Bộ trộn tĩnh', icon: Cpu },
+  { id: 'eductor', label: 'Vòi khuấy Eductor', icon: Waves },
   { id: 'airlift', label: 'Bơm Airlift', icon: Wind },
 ];
 
@@ -413,16 +416,17 @@ export default function MEPHydraulics() {
   const isHopSlopeOk = hopSlopeDeg >= 55;
   const isHopAllOk = isHopVolOk && isHopSlopeOk;
 
-  // === CALCULATIONS: 4. BỘ TRỘN TĨNH & EDUCTOR ===
+  // === CALCULATIONS: 4. BỘ TRỘN TĨNH (STATIC MIXER) ===
   const qMixM3s = Math.max(0, Number(eductor.mixerFlowM3h) || 0) / 3600;
+  const mixElementsCount = Math.max(0, Number(eductor.mixerElements) || 0);
   const mixIdMm = getPipeIdMm(eductor.mixerDn, eductor.mixerMaterial);
   const mixAreaM2 = (Math.PI * Math.pow(mixIdMm / 1000, 2)) / 4;
   const mixVelMs = mixAreaM2 > 0 ? qMixM3s / mixAreaM2 : 0;
   // Tổn thất áp qua bộ trộn tĩnh xoắn (K_element ~ 1.8 * rho * v^2 / 2)
   const mixDeltaPPa =
-    eductor.mixerElements * 1.8 * 0.5 * 1000 * mixVelMs * mixVelMs;
+    mixElementsCount * 1.8 * 0.5 * 1000 * mixVelMs * mixVelMs;
   const mixDeltaPM = mixDeltaPPa / 9810;
-  const mixLengthM = (mixIdMm / 1000) * 1.5 * eductor.mixerElements;
+  const mixLengthM = (mixIdMm / 1000) * 1.5 * mixElementsCount;
   const mixTimeSec = mixVelMs > 0 ? mixLengthM / mixVelMs : 0;
   // Gradient vận tốc trộn G = sqrt(P / (mu * V)) = sqrt((Q * dP) / (mu * Q * tau)) = sqrt(dP / (mu * tau))
   const mixGSec =
@@ -430,25 +434,28 @@ export default function MEPHydraulics() {
 
   const isMixVelOk = mixVelMs >= 0.6 && mixVelMs <= 2.5;
   const isMixGOk = mixGSec >= 500;
+  const isStaticMixerAllOk = isMixVelOk && isMixGOk;
 
-  // Eductor khuấy trộn bể
+  // === CALCULATIONS: 5. VÒI KHUẤY EDUCTOR ===
+  const eductorTankVolM3 = Math.max(0, Number(eductor.tankVolM3) || 0);
+  const eductorEntrainment = Math.max(0, Number(eductor.entrainmentRatio) || 0);
+  const eductorCount = Math.max(0, Number(eductor.numEductors) || 0);
+  const eductorNozzleDiaMm = Math.max(0, Number(eductor.nozzleDiaMm) || 0);
   const qEductorMotiveTotalM3h = Math.max(0, Number(eductor.recircFlowM3h) || 0);
   const qEductorEffectiveM3h =
-    qEductorMotiveTotalM3h * (1 + Math.max(0, eductor.entrainmentRatio));
+    qEductorMotiveTotalM3h * (1 + eductorEntrainment);
   const tankTurnoverPerHour =
-    eductor.tankVolM3 > 0 ? qEductorEffectiveM3h / eductor.tankVolM3 : 0;
-  const qOneNozzleM3s =
-    eductor.numEductors > 0
-      ? qEductorMotiveTotalM3h / 3600 / eductor.numEductors
-      : 0;
+    eductorTankVolM3 > 0 ? qEductorEffectiveM3h / eductorTankVolM3 : 0;
+  const qOneNozzleM3h =
+    eductorCount > 0 ? qEductorMotiveTotalM3h / eductorCount : 0;
+  const qOneNozzleM3s = qOneNozzleM3h / 3600;
   const nozzleAreaM2 =
-    (Math.PI * Math.pow(eductor.nozzleDiaMm / 1000, 2)) / 4;
+    (Math.PI * Math.pow(eductorNozzleDiaMm / 1000, 2)) / 4;
   const nozzleVelMs = nozzleAreaM2 > 0 ? qOneNozzleM3s / nozzleAreaM2 : 0;
 
   const isEductorTurnoverOk = tankTurnoverPerHour >= 1.5;
   const isNozzleVelOk = nozzleVelMs >= 6.0 && nozzleVelMs <= 18.0;
-  const isEductorAllOk =
-    isMixVelOk && isMixGOk && isEductorTurnoverOk && isNozzleVelOk;
+  const isEductorOnlyAllOk = isEductorTurnoverOk && isNozzleVelOk;
 
   // === CALCULATIONS: 5. TÍNH TOÁN BƠM AIRLIFT ===
   const alQLiquidM3h = Math.max(0, Number(airlift.qLiquidM3h) || 0);
@@ -521,7 +528,7 @@ export default function MEPHydraulics() {
           <p className="text-sm text-slate-400 max-w-2xl">
             Tính chọn đường kính ống danh định (DN), gợi ý vật liệu theo nhiệt
             độ/hóa chất, kiểm tra ngược vận tốc (0,6–2,5 m/s), bơm công nghệ,
-            phễu Inox 304, bộ trộn tĩnh Eductor và bơm Airlift.
+            phễu Inox 304, bộ trộn tĩnh, vòi khuấy Eductor và bơm Airlift.
           </p>
         </div>
 
@@ -1388,27 +1395,28 @@ export default function MEPHydraulics() {
         </div>
       )}
 
-      {/* TAB 4: BỘ TRỘN TĨNH & EDUCTOR */}
-      {activeTab === 'eductor' && (
+      {/* TAB 4: BỘ TRỘN TĨNH (STATIC MIXER) */}
+      {activeTab === 'static_mixer' && (
         <div className="space-y-6">
           <section className="rounded-xl bg-slate-800 border border-slate-700/80 p-5 sm:p-6 space-y-5 print:bg-transparent print:border print:border-gray-300 print:shadow-none print:text-gray-900">
             <div className="flex flex-wrap items-baseline justify-between gap-2 pb-3 border-b border-slate-700/70">
               <div>
                 <h2 className="text-lg font-semibold text-slate-100">
-                  1. Bộ Trộn Tĩnh Trong Ống (Static Mixer) & Vòi Khuấy Eductor
+                  1. Bộ Trộn Tĩnh Trong Ống (Static Mixer)
                 </h2>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Kiểm tra Gradient trộn tức thời G (s⁻¹), tổn thất áp qua cánh
-                  xoắn và cường độ khuấy đảo bể bằng đầu phun Eductor.
+                  Kiểm tra vận tốc dòng chảy trong ống, Gradient trộn tức thời G
+                  (s⁻¹), chiều dài lắp đặt và tổn thất áp lực qua các cánh xoắn
+                  trộn hóa chất.
                 </p>
               </div>
               <span className="font-mono text-xs text-emerald-400 tabular-nums">
-                G_trộn = {mixGSec.toFixed(0)} s⁻¹ · Đảo bể ={' '}
-                {tankTurnoverPerHour.toFixed(2)} lần/h
+                G_trộn = {mixGSec.toFixed(0)} s⁻¹ · ΔP = {mixDeltaPM.toFixed(2)}{' '}
+                m
               </span>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <NumberField
                 id="mix-q"
                 label="Lưu lượng qua bộ trộn tĩnh"
@@ -1460,7 +1468,136 @@ export default function MEPHydraulics() {
                   setEductor((p) => ({ ...p, mixerElements: v }))
                 }
               />
+            </div>
 
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="rounded-lg bg-slate-900/70 border border-slate-700/70 p-3.5 print:bg-transparent print:border-gray-300 print:break-inside-avoid">
+                <div className="text-xs text-slate-400">
+                  Vận tốc qua ống (DN {eductor.mixerDn})
+                </div>
+                <div
+                  className={`mt-1 font-mono text-xl font-bold tabular-nums ${
+                    isMixVelOk ? 'text-emerald-400' : 'text-red-400'
+                  }`}
+                >
+                  {mixVelMs.toFixed(2)}{' '}
+                  <span className="text-xs font-normal text-slate-400">m/s</span>
+                </div>
+                <div className="mt-0.5 text-[11px] text-slate-400">
+                  Chuẩn: 0,60 – 2,50 m/s
+                </div>
+              </div>
+
+              <div className="rounded-lg bg-slate-900/70 border border-slate-700/70 p-3.5 print:bg-transparent print:border-gray-300 print:break-inside-avoid">
+                <div className="text-xs text-slate-400">Cường độ trộn G</div>
+                <div
+                  className={`mt-1 font-mono text-xl font-bold tabular-nums ${
+                    isMixGOk ? 'text-emerald-400' : 'text-red-400'
+                  }`}
+                >
+                  {mixGSec.toFixed(0)}{' '}
+                  <span className="text-xs font-normal text-slate-400">s⁻¹</span>
+                </div>
+                <div className="mt-0.5 text-[11px] text-slate-400">
+                  Chuẩn: ≥ 500 s⁻¹
+                </div>
+              </div>
+
+              <div className="rounded-lg bg-slate-900/70 border border-slate-700/70 p-3.5 print:bg-transparent print:border-gray-300 print:break-inside-avoid">
+                <div className="text-xs text-slate-400">Tổn thất áp lực ΔP</div>
+                <div className="mt-1 font-mono text-xl font-bold text-amber-300 tabular-nums">
+                  {mixDeltaPM.toFixed(2)}{' '}
+                  <span className="text-xs font-normal text-slate-400">m</span>
+                </div>
+                <div className="mt-0.5 text-[11px] text-slate-400 font-mono tabular-nums">
+                  ≈ {(mixDeltaPPa / 1000).toFixed(2)} kPa
+                </div>
+              </div>
+
+              <div className="rounded-lg bg-slate-900/70 border border-slate-700/70 p-3.5 print:bg-transparent print:border-gray-300 print:break-inside-avoid">
+                <div className="text-xs text-slate-400">
+                  Chiều dài đoạn trộn (L)
+                </div>
+                <div className="mt-1 font-mono text-xl font-bold text-sky-300 tabular-nums">
+                  {mixLengthM.toFixed(2)}{' '}
+                  <span className="text-xs font-normal text-slate-400">m</span>
+                </div>
+                <div className="mt-0.5 text-[11px] text-slate-400 font-mono tabular-nums">
+                  τ ≈ {mixTimeSec.toFixed(2)} giây · ID {mixIdMm} mm
+                </div>
+              </div>
+            </div>
+
+            <StatusBanner
+              ok={isStaticMixerAllOk}
+              titleOk="ĐẠT CHUẨN BỘ TRỘN TĨNH (STATIC MIXER)"
+              titleFail="CẢNH BÁO ĐỎ: THÔNG SỐ BỘ TRỘN TĨNH CHƯA ĐẠT"
+              message={
+                isStaticMixerAllOk
+                  ? `Static Mixer DN ${eductor.mixerDn} (${mixElementsCount} cánh xoắn, dài ${mixLengthM.toFixed(2)} m) đạt v = ${mixVelMs.toFixed(2)} m/s, cường độ trộn G = ${mixGSec.toFixed(0)} s⁻¹ với tổn thất áp ΔP = ${mixDeltaPM.toFixed(2)} m.`
+                  : `${!isMixVelOk ? `Vận tốc qua bộ trộn tĩnh (${mixVelMs.toFixed(2)} m/s) ngoài dải 0,60–2,50 m/s — nên điều chỉnh cỡ ống DN. ` : ''}${!isMixGOk ? `Gradient trộn G (${mixGSec.toFixed(0)} s⁻¹) < 500 s⁻¹ — chưa đủ lực trộn hóa chất, hãy giảm nhẹ DN ống hoặc tăng số cánh xoắn.` : ''}`
+              }
+              summaryRight={`v = ${mixVelMs.toFixed(2)} m/s · G = ${mixGSec.toFixed(0)} s⁻¹`}
+            />
+
+            <CheckTable
+              rows={[
+                {
+                  name: `Vận tốc dòng chảy qua Bộ trộn tĩnh DN ${eductor.mixerDn} (ID ${mixIdMm} mm)`,
+                  standard: '0,60 – 2,50 m/s',
+                  actual: `${mixVelMs.toFixed(2)} m/s`,
+                  ok: isMixVelOk,
+                  statusText: isMixVelOk
+                    ? 'Đạt chuẩn'
+                    : mixVelMs < 0.6
+                    ? 'Vận tốc quá thấp'
+                    : 'Vận tốc quá cao',
+                },
+                {
+                  name: `Cường độ trộn tức thời G (${mixElementsCount} cánh xoắn, L = ${mixLengthM.toFixed(2)} m)`,
+                  standard: '≥ 500 s⁻¹',
+                  actual: `${mixGSec.toFixed(0)} s⁻¹`,
+                  ok: isMixGOk,
+                  statusText: isMixGOk ? 'Trộn tức thời tốt' : 'Trộn yếu',
+                },
+                {
+                  name: 'Tổn thất cột áp qua cụm cánh xoắn (ΔP)',
+                  standard: '≤ 3,00 m cột nước',
+                  actual: `${mixDeltaPM.toFixed(2)} m (${(mixDeltaPPa / 1000).toFixed(2)} kPa)`,
+                  ok: mixDeltaPM <= 3.0,
+                  statusText:
+                    mixDeltaPM <= 3.0
+                      ? 'Tổn thất hợp lý'
+                      : 'Tổn thất cao — lưu ý cột áp bơm',
+                },
+              ]}
+            />
+          </section>
+        </div>
+      )}
+
+      {/* TAB 5: VÒI KHUẤY EDUCTOR */}
+      {activeTab === 'eductor' && (
+        <div className="space-y-6">
+          <section className="rounded-xl bg-slate-800 border border-slate-700/80 p-5 sm:p-6 space-y-5 print:bg-transparent print:border print:border-gray-300 print:shadow-none print:text-gray-900">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 pb-3 border-b border-slate-700/70">
+              <div>
+                <h2 className="text-lg font-semibold text-slate-100">
+                  1. Vòi Khuấy Trộn Eductor Trong Bể (Mixing Eductor)
+                </h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Tính lưu lượng tuần hoàn hiệu dụng qua cơ chế hút cuốn dòng
+                  thứ cấp, tần suất đảo trộn bể (lần/h) và vận tốc tia tại họng
+                  phun Nozzle.
+                </p>
+              </div>
+              <span className="font-mono text-xs text-emerald-400 tabular-nums">
+                Đảo bể = {tankTurnoverPerHour.toFixed(2)} lần/h · v_tia ={' '}
+                {nozzleVelMs.toFixed(1)} m/s
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
               <NumberField
                 id="ed-tank"
                 label="Thể tích bể đặt đầu phun Eductor"
@@ -1525,34 +1662,88 @@ export default function MEPHydraulics() {
               />
             </div>
 
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="rounded-lg bg-slate-900/70 border border-slate-700/70 p-3.5 print:bg-transparent print:border-gray-300 print:break-inside-avoid">
+                <div className="text-xs text-slate-400">
+                  Lưu lượng tuần hoàn hiệu dụng
+                </div>
+                <div className="mt-1 font-mono text-xl font-bold text-sky-300 tabular-nums">
+                  {qEductorEffectiveM3h.toFixed(0)}{' '}
+                  <span className="text-xs font-normal text-slate-400">
+                    m³/h
+                  </span>
+                </div>
+                <div className="mt-0.5 text-[11px] text-slate-400 font-mono tabular-nums">
+                  Gấp {(1 + eductorEntrainment).toFixed(1)}× bơm động lực
+                </div>
+              </div>
+
+              <div className="rounded-lg bg-slate-900/70 border border-slate-700/70 p-3.5 print:bg-transparent print:border-gray-300 print:break-inside-avoid">
+                <div className="text-xs text-slate-400">
+                  Tần suất đảo trộn bể
+                </div>
+                <div
+                  className={`mt-1 font-mono text-xl font-bold tabular-nums ${
+                    isEductorTurnoverOk ? 'text-emerald-400' : 'text-red-400'
+                  }`}
+                >
+                  {tankTurnoverPerHour.toFixed(2)}{' '}
+                  <span className="text-xs font-normal text-slate-400">
+                    lần/h
+                  </span>
+                </div>
+                <div className="mt-0.5 text-[11px] text-slate-400">
+                  Chuẩn: ≥ 1,50 lần/giờ
+                </div>
+              </div>
+
+              <div className="rounded-lg bg-slate-900/70 border border-slate-700/70 p-3.5 print:bg-transparent print:border-gray-300 print:break-inside-avoid">
+                <div className="text-xs text-slate-400">
+                  Vận tốc tia họng phun
+                </div>
+                <div
+                  className={`mt-1 font-mono text-xl font-bold tabular-nums ${
+                    isNozzleVelOk ? 'text-emerald-400' : 'text-red-400'
+                  }`}
+                >
+                  {nozzleVelMs.toFixed(1)}{' '}
+                  <span className="text-xs font-normal text-slate-400">m/s</span>
+                </div>
+                <div className="mt-0.5 text-[11px] text-slate-400">
+                  Chuẩn: 6,0 – 18,0 m/s
+                </div>
+              </div>
+
+              <div className="rounded-lg bg-slate-900/70 border border-slate-700/70 p-3.5 print:bg-transparent print:border-gray-300 print:break-inside-avoid">
+                <div className="text-xs text-slate-400">
+                  Lưu lượng động lực / đầu phun
+                </div>
+                <div className="mt-1 font-mono text-xl font-bold text-amber-300 tabular-nums">
+                  {qOneNozzleM3h.toFixed(1)}{' '}
+                  <span className="text-xs font-normal text-slate-400">
+                    m³/h
+                  </span>
+                </div>
+                <div className="mt-0.5 text-[11px] text-slate-400 font-mono tabular-nums">
+                  {eductorCount} đầu · Nozzle Ø{eductorNozzleDiaMm} mm
+                </div>
+              </div>
+            </div>
+
             <StatusBanner
-              ok={isEductorAllOk}
-              titleOk="ĐẠT CHUẨN TRỘN TĨNH & KHUẤY EDUCTOR"
-              titleFail="CẢNH BÁO ĐỎ: THÔNG SỐ TRỘN TĨNH HOẶC EDUCTOR CHƯA ĐẠT"
+              ok={isEductorOnlyAllOk}
+              titleOk="ĐẠT CHUẨN KHUẤY TRỘN VÒI EDUCTOR"
+              titleFail="CẢNH BÁO ĐỎ: THÔNG SỐ VÒI KHUẤY EDUCTOR CHƯA ĐẠT"
               message={
-                isEductorAllOk
-                  ? `Static Mixer DN ${eductor.mixerDn} đạt v = ${mixVelMs.toFixed(2)} m/s, G = ${mixGSec.toFixed(0)} s⁻¹ (ΔP = ${mixDeltaPM.toFixed(2)} m). Cụm ${eductor.numEductors} đầu Eductor tạo tổng dòng ${qEductorEffectiveM3h.toFixed(0)} m³/h (${tankTurnoverPerHour.toFixed(2)} lần/h).`
-                  : `${!isMixVelOk ? `Vận tốc bộ trộn tĩnh (${mixVelMs.toFixed(2)} m/s) ngoài dải 0,6–2,5 m/s. ` : ''}${!isMixGOk ? `Gradient trộn G (${mixGSec.toFixed(0)} s⁻¹) < 500 s⁻¹ — Chưa đủ lực trộn hóa chất! ` : ''}${!isEductorTurnoverOk ? `Số lần đảo trộn bể (${tankTurnoverPerHour.toFixed(2)} lần/h) < 1,5 lần/h. ` : ''}${!isNozzleVelOk ? `Vận tốc tia họng phun (${nozzleVelMs.toFixed(1)} m/s) ngoài dải 6–18 m/s.` : ''}`
+                isEductorOnlyAllOk
+                  ? `Cụm ${eductorCount} đầu phun Eductor (Nozzle Ø${eductorNozzleDiaMm} mm) tạo tổng lưu lượng tuần hoàn hiệu dụng ${qEductorEffectiveM3h.toFixed(0)} m³/h, đạt ${tankTurnoverPerHour.toFixed(2)} lần đảo bể/giờ và vận tốc tia ${nozzleVelMs.toFixed(1)} m/s.`
+                  : `${!isEductorTurnoverOk ? `Tần suất đảo trộn bể (${tankTurnoverPerHour.toFixed(2)} lần/h) < 1,50 lần/h — dễ lắng cặn góc chết, cần tăng lưu lượng bơm động lực. ` : ''}${!isNozzleVelOk ? `Vận tốc tia họng phun (${nozzleVelMs.toFixed(1)} m/s) ngoài dải 6,0–18,0 m/s — cần chỉnh đường kính Nozzle hoặc số đầu phun.` : ''}`
               }
-              summaryRight={`G = ${mixGSec.toFixed(0)} s⁻¹ · v_tia = ${nozzleVelMs.toFixed(1)} m/s`}
+              summaryRight={`Đảo bể = ${tankTurnoverPerHour.toFixed(2)} lần/h · v_tia = ${nozzleVelMs.toFixed(1)} m/s`}
             />
 
             <CheckTable
               rows={[
-                {
-                  name: `Vận tốc qua Bộ trộn tĩnh DN ${eductor.mixerDn}`,
-                  standard: '0,60 – 2,50 m/s',
-                  actual: `${mixVelMs.toFixed(2)} m/s`,
-                  ok: isMixVelOk,
-                  statusText: isMixVelOk ? 'Đạt chuẩn' : 'Ngoài ngưỡng',
-                },
-                {
-                  name: `Cường độ trộn G (${eductor.mixerElements} cánh xoắn, dài ${mixLengthM.toFixed(2)} m)`,
-                  standard: '≥ 500 s⁻¹',
-                  actual: `${mixGSec.toFixed(0)} s⁻¹ (ΔP = ${mixDeltaPM.toFixed(2)} m)`,
-                  ok: isMixGOk,
-                  statusText: isMixGOk ? 'Trộn tức thời tốt' : 'Trộn yếu',
-                },
                 {
                   name: 'Lưu lượng khuấy hiệu dụng & Tần suất đảo bể Eductor',
                   standard: '≥ 1,50 lần/giờ',
@@ -1563,7 +1754,7 @@ export default function MEPHydraulics() {
                     : 'Lắng cặn góc bể',
                 },
                 {
-                  name: `Vận tốc tia họng phun Ø${eductor.nozzleDiaMm} mm (${eductor.numEductors} đầu)`,
+                  name: `Vận tốc tia họng phun Ø${eductorNozzleDiaMm} mm (${eductorCount} đầu)`,
                   standard: '6,0 – 18,0 m/s',
                   actual: `${nozzleVelMs.toFixed(1)} m/s`,
                   ok: isNozzleVelOk,
@@ -1572,6 +1763,13 @@ export default function MEPHydraulics() {
                     : nozzleVelMs < 6
                     ? 'Tia phun yếu'
                     : 'Áp lực tia quá cao',
+                },
+                {
+                  name: `Phân bổ lưu lượng động lực (${eductorCount} đầu, tỷ số hút cuốn 1:${eductorEntrainment.toFixed(1)})`,
+                  standard: 'Cấp đồng đều theo nhánh ống góp',
+                  actual: `${qOneNozzleM3h.toFixed(1)} m³/h/đầu`,
+                  ok: qOneNozzleM3h > 0,
+                  statusText: qOneNozzleM3h > 0 ? 'Ổn định' : 'Kiểm tra Q bơm',
                 },
               ]}
             />
